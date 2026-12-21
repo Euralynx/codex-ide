@@ -1,0 +1,94 @@
+{
+  "name": "codex-explorer-menu",
+  "displayName": "Codex IDE",
+  "description": "Explorer actions and optional Codex UI tweaks for Cursor on Windows.",
+  "version": "2.0.0",
+  "publisher": "local-tools",
+  "engines": {
+    "vscode": "^1.96.2"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "codexExplorerMenu.addFileToChat",
+        "title": "Add File to Codex Chat"
+      },
+      {
+        "command": "codexExplorerMenu.addDirectoryToChat",
+        "title": "Add Directory to Codex Chat"
+      },
+      {
+        "command": "codexExplorerMenu.addDirectoryToNewChat",
+        "title": "Add Directory to New Codex Chat"
+      },
+      {
+        "command": "codexIde.status",
+        "category": "Codex IDE",
+        "title": "Check compatibility"
+      },
+      {
+        "command": "codexIde.enable",
+        "category": "Codex IDE",
+        "title": "Enable UI tweaks"
+      },
+      {
+        "command": "codexIde.restore",
+        "category": "Codex IDE",
+        "title": "Restore original files"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "codexExplorerMenu.addFileToChat",
+          "when": "resourceScheme == file && !explorerResourceIsFolder",
+          "group": "3_composer@30"
+        },
+        {
+          "command": "codexExplorerMenu.addDirectoryToChat",
+          "when": "resourceScheme == file && explorerResourceIsFolder",
+          "group": "3_composer@30"
+        },
+        {
+          "command": "codexExplorerMenu.addDirectoryToNewChat",
+          "when": "resourceScheme == file && explorerResourceIsFolder",
+          "group": "3_composer@35"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "codexExplorerMenu.addFileToChat",
+          "when": "false"
+        },
+        {
+          "command": "codexExplorerMenu.addDirectoryToChat",
+          "when": "false"
+        },
+        {
+          "command": "codexExplorerMenu.addDirectoryToNewChat",
+          "when": "false"
+        }
+      ]
+    }
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Euralynx/codex-ide.git"
+  },
+  "license": "UNLICENSED"
+}

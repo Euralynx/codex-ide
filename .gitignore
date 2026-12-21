@@ -1,0 +1,8 @@
+node_modules/
+*.tmp
+*.bak
+*.log
+.env*
+.vscode/
+__pycache__/
+.DS_Store
