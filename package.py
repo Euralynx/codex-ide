@@ -36,13 +36,21 @@ def build():
 <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
 <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true"/>
 </Assets></PackageManifest>"""
-    files = [ROOT / name for name in ('package.json', 'extension.js', 'README.md', 'LICENSE')]
+    # VS Code strips relative image URLs from the extension details page.
+    repo = pkg['repository']['url'].removesuffix('.git')
+    raw = repo.replace('https://github.com/', 'https://raw.githubusercontent.com/')
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    readme = readme.replace('](docs/', f"]({raw}/v{pkg['version']}/docs/")
+
+    files = [ROOT / name for name in ('package.json', 'extension.js', 'LICENSE')]
+    files.extend(sorted(ROOT.glob('package.nls*.json')))
     for folder in ('lib', 'patches'):
         files.extend(sorted((ROOT / folder).glob('*.js')))
     output = DIST / f"{title}-v{pkg['version']}.vsix"
     with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
         archive.writestr('[Content_Types].xml', TYPES)
         archive.writestr('extension.vsixmanifest', manifest)
+        archive.writestr('extension/README.md', readme)
         for file in files:
             archive.write(file, 'extension/' + file.relative_to(ROOT).as_posix())
     print(output)
