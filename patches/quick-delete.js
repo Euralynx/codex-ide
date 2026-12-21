@@ -1,5 +1,5 @@
 
-/* CodexQuickDelete 1.0 — scoped to the Cursor local history row. */
+/* CodexQuickDelete 1.0 — scoped to the Codex local history row. */
 function QuickDeleteButton({target}) {
     const deletion = n("WoQ8");
     const scope = u.g(x.u);
@@ -19,7 +19,7 @@ function QuickDeleteButton({target}) {
             await deletion.C(scope, [target], {returnFocusTo:button});
         } catch (error) {
             console.error("CodexQuickDelete", error);
-            scope.get(n("SGsN").I).danger("无法打开删除确认窗口，请重新加载 Cursor 后再试。");
+            scope.get(n("SGsN").I).danger("无法打开删除确认窗口，请重新加载编辑器 后再试。");
         } finally {
             setTimeout(() => {opening.current = false}, 450);
         }

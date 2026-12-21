@@ -1,11 +1,11 @@
 {
   "name": "codex-explorer-menu",
-  "displayName": "Codex IDE",
-  "description": "Explorer actions and optional Codex UI tweaks for Cursor on Windows.",
-  "version": "2.0.0",
+  "displayName": "CodexIDE4VSCode",
+  "description": "Explorer actions and automatic Codex UI tweaks for VS Code on Windows.",
+  "version": "0.3.0",
   "publisher": "local-tools",
   "engines": {
-    "vscode": "^1.96.2"
+    "vscode": ">=0.0.0"
   },
   "categories": [
     "Other"
@@ -15,30 +15,15 @@
     "commands": [
       {
         "command": "codexExplorerMenu.addFileToChat",
-        "title": "Add File to Codex Chat"
+        "title": "将文件添加到Codex Chat"
       },
       {
-        "command": "codexExplorerMenu.addDirectoryToChat",
-        "title": "Add Directory to Codex Chat"
+        "command": "codexExplorerMenu.addFolderToChat",
+        "title": "将文件夹添加到Codex Chat"
       },
       {
-        "command": "codexExplorerMenu.addDirectoryToNewChat",
-        "title": "Add Directory to New Codex Chat"
-      },
-      {
-        "command": "codexIde.status",
-        "category": "Codex IDE",
-        "title": "Check compatibility"
-      },
-      {
-        "command": "codexIde.enable",
-        "category": "Codex IDE",
-        "title": "Enable UI tweaks"
-      },
-      {
-        "command": "codexIde.restore",
-        "category": "Codex IDE",
-        "title": "Restore original files"
+        "command": "codexExplorerMenu.addSelectionToChat",
+        "title": "将所选内容添加到Codex Chat"
       }
     ],
     "menus": {
@@ -46,17 +31,12 @@
         {
           "command": "codexExplorerMenu.addFileToChat",
           "when": "resourceScheme == file && !explorerResourceIsFolder",
-          "group": "3_composer@30"
+          "group": "5_chat@2"
         },
         {
-          "command": "codexExplorerMenu.addDirectoryToChat",
+          "command": "codexExplorerMenu.addFolderToChat",
           "when": "resourceScheme == file && explorerResourceIsFolder",
-          "group": "3_composer@30"
-        },
-        {
-          "command": "codexExplorerMenu.addDirectoryToNewChat",
-          "when": "resourceScheme == file && explorerResourceIsFolder",
-          "group": "3_composer@35"
+          "group": "5_chat@2"
         }
       ],
       "commandPalette": [
@@ -65,12 +45,19 @@
           "when": "false"
         },
         {
-          "command": "codexExplorerMenu.addDirectoryToChat",
+          "command": "codexExplorerMenu.addFolderToChat",
           "when": "false"
         },
         {
-          "command": "codexExplorerMenu.addDirectoryToNewChat",
+          "command": "codexExplorerMenu.addSelectionToChat",
           "when": "false"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "codexExplorerMenu.addSelectionToChat",
+          "when": "resourceScheme == file && editorHasSelection",
+          "group": "1_chat@2"
         }
       ]
     }
@@ -90,5 +77,14 @@
     "type": "git",
     "url": "https://github.com/Euralynx/codex-ide.git"
   },
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:codexExplorerMenu.addFileToChat",
+    "onCommand:codexExplorerMenu.addFolderToChat",
+    "onCommand:codexExplorerMenu.addSelectionToChat"
+  ],
+  "scripts": {
+    "package": "python package.py"
+  }
 }
