@@ -1,11 +1,10 @@
 # Codex IDE
 
-F**k Agent Window
-我不明白为什么所有的ai产品都喜欢愚蠢的agent window式的许愿机。本项目旨在优化 VS Code 中的 Codex 扩展，让其辅助你创作而非愚蠢的许愿。
+F**k Agent Window。我不明白为什么所有的AI都喜欢愚蠢的Agent window式的许愿机。本项目旨在优化 VS Code 中的 Codex 扩展，让其辅助你创作而非愚蠢的许愿。
 
 ## Features
 
-Version 0.3.0
+Version 0.3.1
 
 - **Drag and drop** one or more files or folders, or a multiline text selection, directly into the Codex input box. References appear at the cursor. You can also right-click and choose one of these commands.
     - Add File to Codex Chat
@@ -18,7 +17,7 @@ Version 0.3.0
 ## Installation, activation, and removal
 
 1. Install the Codex extension in VS Code.
-2. Download [CodexIDE4VSCode-v0.3.0.vsix](dist/CodexIDE4VSCode-v0.3.0.vsix). Press `Ctrl + Shift + P`, run `Extensions: Install from VSIX…`, and select the downloaded file.
+2. Download the `.vsix` file from the [latest release](https://github.com/Euralynx/codex-ide/releases/latest). Press `Ctrl + Shift + P`, run `Extensions: Install from VSIX…`, and select the downloaded file.
 3. Open **Extensions** in VS Code and search for **CodexIDE4VSCode** to enable or disable it.
 
 If you’d rather skip the setup, just send your AI assistant the link to this repository and ask it to install the extension for you.
@@ -27,7 +26,8 @@ If you’d rather skip the setup, just send your AI assistant the link to this r
 
 ## 功能
 
-Version：0.3.0
+Version：0.3.1
+
 - 快捷拖动：允许将一个或多个文件/文件夹、多行文本**直接拖进 Codex 输入框**，并将引用插在光标处。右键菜单也添加对应命令以此实现上述效果：
     - “将文件添加到Codex Chat”
     - “将文件夹添加到Codex Chat”
@@ -39,7 +39,7 @@ Version：0.3.0
 ## 安装、启用与卸载
 
 1. 在 VS Code 中安装Codex拓展。
-2. 下载 [CodexIDE4VSCode-v0.3.0.vsix](dist/CodexIDE4VSCode-v0.3.0.vsix)。按 `Ctrl + Shift + P`，运行 `Extensions: Install from VSIX…`，选择下载的文件。
+2. 从[最新发布页](https://github.com/Euralynx/codex-ide/releases/latest)下载 `.vsix` 文件。按 `Ctrl + Shift + P`，运行 `Extensions: Install from VSIX…`，选择下载的文件。
 3. 安装后，在 VS Code 的**拓展**中搜索**CodexIDE4VSCode**自行启用或禁用。
 
 如果你完全不想动，直接把本项目地址发给ai让它帮你安装即可。

@@ -11,6 +11,7 @@ TYPES = """<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-
 <Default Extension="js" ContentType="application/javascript"/>
 <Default Extension="md" ContentType="text/markdown"/>
 <Default Extension="vsixmanifest" ContentType="text/xml"/>
+<Override PartName="/extension/LICENSE" ContentType="text/plain"/>
 </Types>"""
 
 
@@ -22,6 +23,7 @@ def build():
 <Identity Language="en-US" Id="{pkg['name']}" Version="{pkg['version']}" Publisher="{pkg['publisher']}"/>
 <DisplayName>{title}</DisplayName>
 <Description xml:space="preserve">{escape(pkg['description'])}</Description>
+<License>extension/LICENSE</License>
 <Categories>Other</Categories>
 <Properties>
 <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{pkg['engines']['vscode']}"/>
@@ -32,8 +34,9 @@ def build():
 <Assets>
 <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
 <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+<Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE" Addressable="true"/>
 </Assets></PackageManifest>"""
-    files = [ROOT / name for name in ('package.json', 'extension.js', 'README.md')]
+    files = [ROOT / name for name in ('package.json', 'extension.js', 'README.md', 'LICENSE')]
     for folder in ('lib', 'patches'):
         files.extend(sorted((ROOT / folder).glob('*.js')))
     output = DIST / f"{title}-v{pkg['version']}.vsix"

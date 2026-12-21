@@ -3,12 +3,9 @@
 {
  // The native handler and the webview bridge can receive the same file object.
  const handledFiles=(0,p.useRef)(new WeakSet()).current;
- const insertCodexFile=({fsPath,startLine,endLine})=>{
-  const view=rv.view;
-  if(!view.dom.isConnected||!view.editable||typeof fsPath!=="string"||
+ function mentionAttrs({fsPath,startLine,endLine}){
+  if(typeof fsPath!=="string"||
      !/^(?:[a-z]:[\\/]|\\\\)/i.test(fsPath))return false;
-  const node=view.state.schema.nodes.atMention;
-  if(!node||typeof rv.insertMentionNodeInRange!=="function")return false;
   const full=fsPath.replaceAll("\\","/").replace(/\/+$/,"");
   const name=full.split("/").pop();
   if(!name)return false;
@@ -22,18 +19,44 @@
   }
   const base=typeof ia==="string"?ia.replaceAll("\\","/").replace(/\/+$/,"")+"/":"";
   const path=(base&&full.toLowerCase().startsWith(base.toLowerCase())?full.slice(base.length):full)+anchor;
-  const pos=view.state.selection.to;
-  rv.insertMentionNodeInRange(node,{label,path,fsPath},pos,pos,true,false,undefined,false);
+  return {label,path,fsPath};
+ }
+ function insertCodexFiles(files){
+  const view=rv.view;
+  if(view.isDestroyed||!view.dom.isConnected||!view.editable)return false;
+  const {state}=view,node=state.schema.nodes.atMention;
+  if(!node)return false;
+  const items=files.map(mentionAttrs).filter(Boolean);
+  if(!items.length)return false;
+  const pos=state.selection.to;
+  if(items.length===1){
+   if(typeof rv.insertMentionNodeInRange!=="function")return false;
+   rv.insertMentionNodeInRange(node,items[0],pos,pos,true,false,undefined,false);
+  }else{
+   // Commit one fragment so Codex only renders and saves the finished draft once.
+   const content=[],space=state.schema.text(" ");
+   for(const item of items){
+    if(content.length)content.push(space);
+    content.push(node.create(item));
+   }
+   if(!/^\s/.test(state.selection.$to.nodeAfter?.text??""))content.push(space);
+   const tr=state.tr.insert(pos,content);
+   if(!tr.docChanged)return false;
+   const end=tr.doc.resolve(tr.mapping.map(pos));
+   tr.setSelection(state.selection.constructor.near(end));
+   view.dispatch(tr);
+  }
   return true;
- };
+ }
  rt.o("add-context-file",rv.view.dom,event=>{
   const file=event.file;
   if(handledFiles.has(file))return;
-  if(!file||!insertCodexFile(file))return e8(event);
+  if(!file||!insertCodexFiles([file]))return e8(event);
   handledFiles.add(file);
   rv.view.focus();
  });
- // File mentions are atomic ProseMirror nodes. Keep the button out of the document model.
+ // Build the button before ProseMirror mounts the native mention. Appending it
+ // afterwards causes Codex to reparse and recreate multi-mention paragraphs.
  (0,p.useEffect)(()=>{
   const view=rv.view,root=view.dom,doc=root.ownerDocument;
   const files="span[at-mention-fs-path][at-mention-label]";
@@ -55,8 +78,12 @@
    [contenteditable="false"].ProseMirror ${selector}{display:none}
   `;
   doc.head.append(style);
-  function decorate(mention){
-   if(!mention.getAttribute("at-mention-fs-path")||mention.querySelector(selector))return;
+  const previous=view.props.nodeViews;
+  const renderMention=view.nodeViews.atMention;
+  function withRemoveButton(...args){
+   const result=renderMention(...args);
+   const mention=result?.dom;
+   if(!mention?.matches?.(files)||!mention.getAttribute("at-mention-fs-path"))return result;
    const button=doc.createElement("button");
    button.type="button";
    button.contentEditable="false";
@@ -64,17 +91,11 @@
    button.title="Remove "+mention.getAttribute("at-mention-label");
    button.setAttribute("aria-label",button.title);
    mention.append(button);
+   return result;
   }
-  function addButtons(node){
-   if(node.nodeType!==1)return;
-   if(node.matches(files))decorate(node);
-   node.querySelectorAll(files).forEach(decorate);
+  if(typeof renderMention==="function"){
+   view.setProps({nodeViews:{...previous,atMention:withRemoveButton}});
   }
-  addButtons(root);
-  const observer=new doc.defaultView.MutationObserver(records=>{
-   for(const record of records)record.addedNodes.forEach(addButtons);
-  });
-  observer.observe(root,{childList:true,subtree:true});
   function openSelection(event){
    const mention=event.target.closest?.(files);
    if(!mention||!root.contains(mention))return;
@@ -112,9 +133,10 @@
   const events=["pointerdown","mousedown","click","keydown","keyup"];
   for(const name of events)root.addEventListener(name,onButton,true);
   return ()=>{
-   observer.disconnect();
    for(const name of events)root.removeEventListener(name,onButton,true);
-   root.querySelectorAll(selector).forEach(button=>button.remove());
+   if(!view.isDestroyed&&view.props.nodeViews?.atMention===withRemoveButton){
+    view.setProps({nodeViews:previous});
+   }
    style.remove();
   };
  },[rv,rv.view.dom]);
@@ -145,7 +167,7 @@
        view.dom.closest("[inert],[data-codex-inactive-chat-pane]"))return;
     const focused=win.document.activeElement?.closest("[data-codex-composer-root]");
     if(focused&&!focused.contains(view.dom))return;
-    if(insertCodexFile(file)){
+    if(insertCodexFiles([file])){
      handledFiles.add(file);
      view.focus();
     }
@@ -165,12 +187,8 @@
     return;
    }
    clearMark();
-   if(msg.selection){
-    if(!insertCodexFile(msg.selection))return;
-   }else{
-    for(const fsPath of msg.paths)insertCodexFile({fsPath});
-   }
-   view.focus();
+   const files=msg.selection?[msg.selection]:msg.paths.map(fsPath=>({fsPath}));
+   if(insertCodexFiles(files))view.focus();
   }
   win.addEventListener("message",handleCodexFile,true);
   return ()=>{clearMark();win.removeEventListener("message",handleCodexFile,true)};
