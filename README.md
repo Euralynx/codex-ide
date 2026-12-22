@@ -1,79 +1,99 @@
 # Codex IDE
 
-F**k Agent Window。
-我不明白为什么所有的Agent都喜欢愚蠢的Agent window式的许愿机。本项目旨在优化 VS Code 中的 Codex 扩展，让其辅助你创作而非愚蠢的许愿。
+F**k Agent Window.
+
+I don’t get why every agent loves that stupid Agent Window where you type in a wish and hope for the best. Codex IDE improves the Codex extension for VS Code so Codex can help you as you write code.
+
+我不明白为什么所有的Agent都喜欢愚蠢的Agent Window式的许愿机。本项目旨在优化 VS Code 中的 Codex 扩展，让其辅助你创作而非愚蠢的许愿。
 
 [English](#features) · [简体中文](#功能) · [Releases](https://github.com/Euralynx/codex-ide/releases/latest)
 
 ## Features
 
-Version 0.3.2
+Version 0.4.0
 
-### File and code references
+### Quick file and code references
 
-Drag files or folders from Explorer into the Codex input. Click **×** to remove a reference. To add a file back, right-click it in Explorer and choose **Add File to Codex Chat**.
-
-![Drag in extension.js and package.json, remove package.json, then add it back from the context menu](docs/drag-files.gif)
-
-Right-click selected code or drag it into the input. Both methods insert a reference with the file name and line range. The context menu shows the command for your selection.
+Drag files, folders, or code into the Codex input. Click **×** to remove a reference. You can also add references with the new commands in the context menu.
 
 - **Add File to Codex Chat**
 - **Add Folder to Codex Chat**
 - **Add Selection to Codex Chat**
 
+![Drag in extension.js and package.json, remove package.json, then add it back from the context menu](docs/drag-files.gif)
+
 ![Add lines 2–5 of extension.js from the context menu, then drag lines 8–10 into the same input](docs/add-selection.gif)
 
-### Fork and timestamps
+### Sidebar layout improvements
 
-Click **Fork** beside a reply to branch from that point. Hover over a timestamp like `9m ago` to see the exact date and time.
+The Codex sidebar now has a tab bar at the top, with one tab for each open chat. Chat history has moved from a dropdown menu to a collapsible panel on the right.
 
-![Hovering over Fork and the relative timestamp on a Codex reply](docs/fork-time.gif)
+![Open the chat history panel and start a chat in a new tab](docs/chat-history.gif)
 
-### Quick delete
+The new **Delete** button lets you delete a chat without archiving it first.
+**Archive** and **Delete** appear side by side on the right of each chat entry. Both actions require confirmation.
 
-Hover over a local chat, click the **trash icon** to the left of Archive, then confirm deletion.
+![Archive and Delete buttons on the right of a local chat entry](docs/quick-delete.gif)
 
-![The delete button appears beside Archive when you hover over a local chat](docs/quick-delete.gif)
+### Remaining quota indicator
+
+A bright line around the model name shows your remaining quota. Hover over the name to see the exact percentage and reset time.
+
+![Hover to see the remaining 5-hour and weekly quotas and their reset times. Switching from High to Ultra turns the blue sparks purple.](docs/usage.gif)
+
+### Fork and message timestamps
+
+**Fork** replaces the **…** button next to each reply so you can create a branch directly and skip that stupid submenu. Hover over a timestamp to see the exact date and time.
+
+![Hovering over the Fork button, then over a message timestamp to see the exact time](docs/fork-time.gif)
 
 ## Installation, activation, and removal
 
 1. Install the Codex extension in VS Code.
-2. Download the `.vsix` file from the [latest release](https://github.com/Euralynx/codex-ide/releases/latest). Press `Ctrl + Shift + P`, run `Extensions: Install from VSIX…`, and select the downloaded file.
-3. Open **Extensions** in VS Code and search for **Codex IDE** to enable or disable it.
+2. Download the `.vsix` from the [latest release](https://github.com/Euralynx/codex-ide/releases/latest). Press `Ctrl + Shift + P`, run `Extensions: Install from VSIX…`, and select the file.
+3. Search for **Codex IDE** in the **Extensions** panel to enable or disable it.
 
-If you’d rather skip the setup, just send your AI assistant the link to this repository and ask it to install the extension for you.
+If you don’t feel like lifting a finger, just send your AI assistant the link to this repository and ask it to install the extension for you.
 
 ---
 
 ## 功能
 
-Version：0.3.2
+Version：0.4.0
 
-### 引用文件和代码
+### 快捷引用文件和代码
 
-从资源管理器把文件或文件夹拖进 Codex 输入框，点击 **×** 可以单独移除引用。想加回来时，右键点击文件，选择「将文件添加到Codex Chat」。
-
-![同时拖入 extension.js 和 package.json，移除 package.json 后再通过右键菜单加回来](docs/drag-files-zh.gif)
-
-选中代码后，可以右键添加，也可以直接拖进输入框。两种方式都会插入带文件名和行号的引用。根据右键点击的对象，菜单会显示对应的命令。
-
+允许把文件/文件夹/代码拖进 Codex 输入框，点击 **×** 可以移除引用。也可以使用右键菜单的新增命令实现。
 - 将文件添加到Codex Chat
 - 将文件夹添加到Codex Chat
 - 将所选内容添加到Codex Chat
 
+![同时拖入 extension.js 和 package.json，移除 package.json 后再通过右键菜单加回来](docs/drag-files-zh.gif)
+
 ![右键添加 extension.js 第 2–5 行，再将第 8–10 行拖进同一输入框](docs/add-selection-zh.gif)
+
+### 页面结构优化
+
+Codex 侧栏顶部改为标签栏，每个打开的聊天占一个标签。聊天历史从下拉菜单改为可收起的右侧面板。
+
+![打开聊天历史侧栏，在新标签页中开始聊天](docs/chat-history.gif)
+
+添加删除按钮以直接删除会话而不需要先归档。
+归档和删除按钮并排显示在聊天条目的右侧，点击后需要二次确认。
+
+![本地聊天条目右侧的归档和删除按钮](docs/quick-delete.gif)
+
+### 剩余额度指示
+
+为模型名周围添加高亮线以表示剩余额度。鼠标悬停显示具体百分比和重置时间。
+
+![悬停查看 5 小时和每周剩余额度及重置时间，从 High 切到 Ultra 后，蓝色火星变为紫色](docs/usage.gif)
 
 ### Fork 和消息时间
 
-点击回复旁的 **Fork**，从这条回复创建分支。消息时间显示为 `9m ago` 这样的简写，鼠标悬停时显示具体日期和时间。
+将回复旁的 **...**替换为**Fork**，直接创建分支而不是原先愚蠢的二级菜单。鼠标悬停时显示具体日期和时间。
 
 ![悬停查看 Fork 按钮和消息的具体时间](docs/fork-time.gif)
-
-### 快捷删除
-
-将鼠标移到本地对话上，点击归档按钮左侧的**垃圾桶**，确认后即可删除对话。
-
-![悬停在本地对话上，显示归档按钮左侧的删除按钮](docs/quick-delete.gif)
 
 ## 安装、启用与卸载
 

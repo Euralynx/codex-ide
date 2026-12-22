@@ -1,32 +1,45 @@
 
-/* CodexQuickDelete 1.0 — scoped to the Codex local history row. */
-function QuickDeleteButton({target}) {
+function historyConfirmLabel(intl, confirmation) {
+    return ideText(intl, confirmation.target ? "confirmDelete" : "confirmArchive");
+}
+
+function QuickDeleteButton({target, onRequest}) {
     const deletion = n("WoQ8");
     const scope = u.g(x.u);
     const enabled = u._(deletion.x, target);
     const intl = p.w();
-    const opening = d.useRef(false);
     if (!enabled) return null;
-    const label = intl.formatMessage({id:"threadHeader.deleteChat", defaultMessage:"Delete"});
-    async function request(event) {
+    const label = ideText(intl, "deleteChat", "threadHeader.deleteChat");
+    function request(event) {
         event.preventDefault();
         event.stopPropagation();
-        const button = event.currentTarget;
-        if (opening.current || !button.isConnected || !scope.get(deletion.x, target)) return;
-        opening.current = true;
+        if (event.currentTarget.isConnected && scope.get(deletion.x, target)) onRequest({target, confirm});
+    }
+    async function confirm() {
+        const threads = [target];
+        let pending = false;
+        function setPending(value) {
+            pending = value;
+            deletion.i(scope, threads, value);
+        }
         try {
-            // The standard Codex dialog owns confirmation, navigation, error handling and deletion.
-            await deletion.C(scope, [target], {returnFocusTo:button});
+            if (!n.m?.NQJQ) await n.e(HISTORY_DELETE_CHUNK);
+            if (!scope.get(deletion.x, target)) return;
+            await n("NQJQ").deleteConfirmed(scope, {
+                threads, setPending,
+                // Optimistic removal can remount the row. Retry must ask again.
+                onRetry:() => document.querySelector('[data-codex-quick-delete="' + target.threadId + '"]')?.click()
+            });
         } catch (error) {
             console.error("CodexQuickDelete", error);
-            scope.get(n("SGsN").I).danger("无法打开删除确认窗口，请重新加载编辑器 后再试。");
+            scope.get(n("SGsN").I).danger(ideText(intl, "deleteFailed"));
         } finally {
-            setTimeout(() => {opening.current = false}, 450);
+            if (pending) setPending(false);
         }
     }
     return (0,r.jsx)(l.$, {
         type:"button", size:"3xs", uniform:true, color:"danger", variant:L.v,
-        title:label, "aria-label":label, "data-codex-quick-delete":"1",
+        "aria-label":label, "data-codex-quick-delete":target.threadId,
         onPointerDown:eu, onKeyDown:es, onClick:request,
         children:(0,r.jsx)(m.r5, {"aria-hidden":true})
     });
@@ -38,11 +51,12 @@ function quickDeleteTarget(hostId, threadId, status) {
     return {hostId,threadId};
 }
 
-function quickDeletePair(rail, target) {
-    if (!target) return rail;
+function historyActions(rail, quickDelete, menu) {
+    if (!quickDelete && !menu) return rail;
     const props = {style:{...rail.props.style, width:"max-content", gap:"4px"}};
-    // Keep Archive at its original right edge. The new action is on the left.
+    if (menu) props["data-ide-history-actions"] = "";
     return d.cloneElement(rail, props,
-        (0,r.jsx)(QuickDeleteButton, {target}, target.threadId),
-        rail.props.children);
+        quickDelete && (0,r.jsx)(QuickDeleteButton, quickDelete, quickDelete.target.threadId),
+        rail.props.children,
+        menu);
 }

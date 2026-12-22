@@ -1,5 +1,16 @@
 {
   "codexExplorerMenu.addFileToChat.title": "Add File to Codex Chat",
   "codexExplorerMenu.addFolderToChat.title": "Add Folder to Codex Chat",
-  "codexExplorerMenu.addSelectionToChat.title": "Add Selection to Codex Chat"
+  "codexExplorerMenu.addSelectionToChat.title": "Add Selection to Codex Chat",
+  "codexExplorerMenu.tabs.newChat": "New chat",
+  "codexExplorerMenu.tabs.chatTabs": "Chat tabs",
+  "codexExplorerMenu.tabs.closeTab": "Close tab",
+  "codexExplorerMenu.tabs.inProgress": "In progress",
+  "codexExplorerMenu.tabs.chatHistory": "Chat history",
+  "codexExplorerMenu.history.deleteChat": "Delete",
+  "codexExplorerMenu.history.confirmArchive": "Confirm archive",
+  "codexExplorerMenu.history.confirmDelete": "Confirm deletion",
+  "codexExplorerMenu.history.deleteFailed": "Couldn't delete the chat. Try again.",
+  "codexExplorerMenu.quota.fiveHours": "5 hours",
+  "codexExplorerMenu.quota.oneWeek": "1 week"
 }

@@ -1,5 +1,16 @@
 {
   "codexExplorerMenu.addFileToChat.title": "将文件添加到Codex Chat",
   "codexExplorerMenu.addFolderToChat.title": "将文件夹添加到Codex Chat",
-  "codexExplorerMenu.addSelectionToChat.title": "将所选内容添加到Codex Chat"
+  "codexExplorerMenu.addSelectionToChat.title": "将所选内容添加到Codex Chat",
+  "codexExplorerMenu.tabs.newChat": "新聊天",
+  "codexExplorerMenu.tabs.chatTabs": "对话标签页",
+  "codexExplorerMenu.tabs.closeTab": "关闭标签页",
+  "codexExplorerMenu.tabs.inProgress": "进行中",
+  "codexExplorerMenu.tabs.chatHistory": "聊天历史",
+  "codexExplorerMenu.history.deleteChat": "删除",
+  "codexExplorerMenu.history.confirmArchive": "确认归档",
+  "codexExplorerMenu.history.confirmDelete": "确认删除",
+  "codexExplorerMenu.history.deleteFailed": "删除失败，请重试。",
+  "codexExplorerMenu.quota.fiveHours": "5 小时",
+  "codexExplorerMenu.quota.oneWeek": "1 周"
 }
