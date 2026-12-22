@@ -2,15 +2,21 @@
 
 F**k Agent Window.
 
-I don’t get why every agent loves that stupid Agent Window where you type in a wish and hope for the best. Codex IDE improves the Codex extension for VS Code so Codex can help you as you write code.
-
 我不明白为什么所有的Agent都喜欢愚蠢的Agent Window式的许愿机。本项目旨在优化 VS Code 中的 Codex 扩展，让其辅助你创作而非愚蠢的许愿。
 
 [English](#features) · [简体中文](#功能) · [Releases](https://github.com/Euralynx/codex-ide/releases/latest)
 
 ## Features
 
-Version 0.4.0
+Version 0.5.3
+
+### Inline diff review
+
+Codex changes appear directly in the source file. Green marks additions and red marks deletions. Long deleted lines wrap to fit the editor. The red and green marks on the scrollbar disappear as you review each change.
+
+You can undo or keep individual changes, or use **Undo All** and **Keep All** at the top of the file. The summary bar above the chat input expands upward and lets you review one file or all remaining changes at once.
+
+![Expand the file summary, keep one change, undo another, then keep all remaining changes](docs/inline-diff.gif)
 
 ### Quick file and code references
 
@@ -59,7 +65,15 @@ If you don’t feel like lifting a finger, just send your AI assistant the link 
 
 ## 功能
 
-Version：0.4.0
+Version：0.5.3
+
+### 行内 Diff 审阅
+
+Codex 的改动直接显示在源文件中，新增行标绿，删除行标红。删除的长行会随编辑器宽度自动换行。滚动条上的红绿标记会在审阅后消失。
+
+每个修改块可单独撤销或保留，文件顶部提供「全部撤销」和「全部保留」。紧贴输入框的汇总栏向上展开，可按文件或一次性保留、撤销所有待审阅的改动。
+
+![展开文件汇总，保留一处修改，撤销另一处，再全部保留剩余改动](docs/inline-diff-zh.gif)
 
 ### 快捷引用文件和代码
 

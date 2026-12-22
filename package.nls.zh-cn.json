@@ -11,6 +11,15 @@
   "codexExplorerMenu.history.confirmArchive": "确认归档",
   "codexExplorerMenu.history.confirmDelete": "确认删除",
   "codexExplorerMenu.history.deleteFailed": "删除失败，请重试。",
+  "codexExplorerMenu.diff.keep": "保留",
+  "codexExplorerMenu.diff.undo": "撤销",
+  "codexExplorerMenu.diff.undoAll": "全部撤销",
+  "codexExplorerMenu.diff.keepAll": "全部保留",
+  "codexExplorerMenu.diff.unmatched": "无法在当前文件中准确定位改动，已停用操作以保护未保存的内容。",
+  "codexExplorerMenu.review.file": "已修改 {count} 个文件",
+  "codexExplorerMenu.review.files": "已修改 {count} 个文件",
+  "codexExplorerMenu.review.failed": "未能完成操作，请检查剩余改动。",
+  "codexExplorerMenu.diff.preview": "Codex 改动 · 已保留未保存的编辑",
   "codexExplorerMenu.quota.fiveHours": "5 小时",
   "codexExplorerMenu.quota.oneWeek": "1 周"
 }

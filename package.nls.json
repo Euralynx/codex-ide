@@ -11,6 +11,15 @@
   "codexExplorerMenu.history.confirmArchive": "Confirm archive",
   "codexExplorerMenu.history.confirmDelete": "Confirm deletion",
   "codexExplorerMenu.history.deleteFailed": "Couldn't delete the chat. Try again.",
+  "codexExplorerMenu.diff.keep": "Keep",
+  "codexExplorerMenu.diff.undo": "Undo",
+  "codexExplorerMenu.diff.undoAll": "Undo All",
+  "codexExplorerMenu.diff.keepAll": "Keep All",
+  "codexExplorerMenu.diff.unmatched": "Cannot safely match this change to the current file.",
+  "codexExplorerMenu.review.file": "{count} file changed",
+  "codexExplorerMenu.review.files": "{count} files changed",
+  "codexExplorerMenu.review.failed": "Could not complete the review. Check the remaining changes.",
+  "codexExplorerMenu.diff.preview": "Codex changes · Unsaved edits preserved",
   "codexExplorerMenu.quota.fiveHours": "5 hours",
   "codexExplorerMenu.quota.oneWeek": "1 week"
 }

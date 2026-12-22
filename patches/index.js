@@ -3,9 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const snippet = name => fs.readFileSync(path.join(__dirname, name), 'utf8');
 
-// Webviews cannot read the extension's language files. Embed only the labels
-// used by each module and choose the language when Codex renders the UI.
-function webviewMessages(group) {
+// The workbench and webviews cannot read the extension's language files.
+function localizedMessages(group) {
   const prefix = 'codexExplorerMenu.' + group + '.';
   const en = require('../package.nls.json');
   const zh = require('../package.nls.zh-cn.json');
@@ -14,7 +13,11 @@ function webviewMessages(group) {
     if (!key.startsWith(prefix)) continue;
     messages[key.slice(prefix.length)] = {en:en[key], zh:zh[key] || en[key]};
   }
-  return `const ideMessages = ${JSON.stringify(messages)};
+  return JSON.stringify(messages);
+}
+
+function webviewMessages(group) {
+  return `const ideMessages = ${localizedMessages(group)};
 function ideText(intl, key, nativeId) {
   const locale = (intl.locale || 'en').toLowerCase().replaceAll('_', '-');
   const label = ideMessages[key];
@@ -23,6 +26,13 @@ function ideText(intl, key, nativeId) {
   return /^zh(-|$)/.test(locale) ? label.zh : label.en;
 }
 `;
+}
+
+// The composer, permission picker and utility bar live in separate lazy chunks.
+// Share the context type, while each composer owns its own mode picker.
+function reviewContext(react) {
+  return 'const codexReviewContext=window[Symbol.for("codex-ide.review-layout")]??=' +
+    react + '.createContext(null);\n';
 }
 
 function unique(text, anchor) {
@@ -72,8 +82,29 @@ function workbench(text) {
   const create = 'this.createEmptyPaneMessage(this.contentArea),this.updateCompositeBar();';
   const message = 'this.on("onmessage",({message:f,transfer:v})=>{';
   text = replaceOnce(text, create, create + 'registerCodexTitlePart(this);');
-  text = replaceOnce(text, message, message + 'if(codexToolbarMessage(this,f))return;');
-  return snippet('vscode-title.js') + '\n' + snippet('selection-drop.js') + '\n' + text;
+
+  // Observe host-to-webview notifications before delivery, including background tabs.
+  // Resolve the service identifiers from this build instead of hard-coding minified names.
+  const service = name => {
+    const matches = [...text.matchAll(/\bvar ([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService)"\)/g)]
+      .filter(m => m[2] === name);
+    if (matches.length !== 1) throw Error('Cannot identify ' + name);
+    return matches[0][1];
+  };
+  text = replaceOnce(text, message, message + 'if(codexToolbarMessage(this,f)||codexInlineDiff.subscribe(this,f,' +
+    '()=>this._instantiationService.invokeFunction(s=>({editors:s.get(' + service('editorService') +
+    '),models:s.get(' + service('textModelService') + '),bulk:s.get(' + service('IWorkspaceEditService') +
+    '),fs:s.get(' + service('fileService') + ')}))))return;');
+  const sends = [...text.matchAll(/postMessage\(([\w$]+),[\w$]+\)\{(?=return this\._send\("message",)/g)];
+  if (sends.length !== 1) throw Error('Cannot identify webview message delivery.');
+  const [send] = sends;
+  const offset = send.index + send[0].length;
+  const observe = 'codexInlineDiff(this,' + send[1] + ',()=>this._instantiationService.invokeFunction(services=>[' +
+    'services.get(' + service('codeEditorService') + '),services.get(' + service('contextService') + '),' +
+    'services.get(' + service('textFileService') + ')]));';
+  text = text.slice(0, offset) + observe + text.slice(offset);
+  const diff = replaceOnce(snippet('vscode-diff.js'), 'CODEX_DIFF_LABELS', localizedMessages('diff'));
+  return diff + '\n' + snippet('vscode-title.js') + '\n' + snippet('selection-drop.js') + '\n' + text;
 }
 
 // Read the same monochrome asset as Codex's "Usage remaining" menu.
@@ -167,6 +198,33 @@ const recipes = [
   historyHeader('258045', 'eg', 'a', 'ek', '_', 'A', 'i,l', 'w', 'F', 'B', 'M'),
   historyHeader('360989', 'ef', 'r', 'ex', 'A', 'C', 'a,o', 'b', 'N', 'L', 'P'),
   {
+    hint:'900418',
+    find:'"data-above-composer-conversation-id":rr',
+    marker:'codex-ide-review-summary',
+    requires:['d=n("PsLZ")', 'c=n("Wm8S")', 'tJ=a.g(J.P)', 'let re="local"===tJ.value.kind?tJ.value.conversationId:null'],
+    edit(text) {
+      text = replaceOnce(text, 'tK=tD[290],tK}function eO(e)',
+        'tK=tD[290],(0,r.jsx)(CodexReviewLayout,{threadId:"main"===tJ.value.placement?re:null,children:tK})}function eO(e)');
+      return replaceOnce(text, 'function eG(e)', reviewContext('d') + webviewMessages('review') +
+        'Object.assign(ideMessages,' + localizedMessages('diff') + ');\n' +
+        snippet('review-summary.js') + '\nfunction eG(e)');
+    }
+  },
+  {
+    hint:'801801',
+    find:'ComposerUtilityBar:()=>oT',
+    marker:'codex-ide-review-mode',
+    requires:['h=o("PsLZ")', 'let tC=(0,h.memo)', 'oG=ts||eV?oC:null'],
+    edit(text) {
+      text = replaceOnce(text, 'function oT(e)', '/* codex-ide-review-mode */' +
+        reviewContext('h') + 'function oT(e)');
+      // Only move the run-location picker. Some layouts put the project picker here.
+      return replaceOnce(text, 'children:[oH,oU,null,oG,oq,null,oK]',
+        'children:[oH,oU,null,(0,n.jsx)(codexReviewContext.Consumer,' +
+        '{children:layout=>layout?layout.utility(oG,oG?.type===tC):oG}),oq,null,oK]');
+    }
+  },
+  {
     hint:'264708',
     find:'uU9h(e,t,i){i.d(t,{m:()=>C})',
     marker:'codex-ide-history-toolbar-tooltips',
@@ -187,6 +245,16 @@ const recipes = [
       'text$:m,input:p,attachmentRef:h', 'isResponseInProgress:w,isImageOrVoiceActive:b'],
     edit(text, iconFile) {
       text = replaceOnce(text, ',rt.o("add-context-file",rv.view.dom,e8);', snippet('composer-drop.js'));
+      // Place the summary against the input itself, below banners and queued turns.
+      text = replaceOnce(text, 'children:[c,u,M.suggestions,M.body,m]',
+        'children:[c,u,M.suggestions,(0,o.jsx)(codexReviewContext.Consumer,' +
+        '{children:layout=>layout?.summary??null}),M.body,m]');
+      // Both the regular and compact permission buttons use this component.
+      text = replaceOnce(text, 'function sJ(e){let t,n,r,i,l=(0,a.c)(7)',
+        reviewContext('p') + 'function sJ(e){let t,n,r,i,l=(0,a.c)(7)');
+      text = replaceOnce(text, 'i=(0,o.jsx)(aL.V,{...n,open:u})',
+        'i=(0,o.jsxs)(o.Fragment,{children:[(0,o.jsx)(aL.V,{...n,open:u}),' +
+        '(0,o.jsx)(codexReviewContext.Consumer,{children:layout=>layout?.modeSlot??null})]})');
       const model = 'function s6(e){let t,n,r,i,l,u,m,p,h,g=';
       const icon = 'const codexUsagePaths = ' + JSON.stringify(usagePaths(iconFile)) + ';\n';
       text = replaceOnce(text, model, icon + webviewMessages('quota') + snippet('usage.js') + '\n' + model);
@@ -204,9 +272,13 @@ const recipes = [
     marker: 'data-codex-turn-fork',
     requires: [
       'forkDisabled:M,forkLabel:N,isForking:P,onFork:T', 't$=n("ygO2")',
-      'I=n("OHeG")', 'L=n("N3ow")', 'ej=n("bf6R")', 'l=n("i2sC")'
+      'I=n("OHeG")', 'L=n("N3ow")', 'ej=n("bf6R")', 'l=n("i2sC")',
+      'id:"codex.unifiedDiff.filesChanged"', 'id:"codex.unifiedDiff.editedFiles"', 'inProgressDiffSummary:l'
     ],
     edit(text) {
+      // Both the progress row and the completed file card use the same turn renderer.
+      text = replaceOnce(text, 'tsP6(e,t,n){n.d(t,{a:()=>ed});',
+        'tsP6(e,t,n){n.d(t,{a:()=>codexHiddenTurnDiff});function codexHiddenTurnDiff(){return null}');
       return replaceOnce(text, 'function nc(e){let t,n,s,l,r,o,d,c,u,m,p,f,h,g,v,x,y,j=',
         snippet('fork.js') + 'function localOriginalTurnActions(e){let t,n,s,l,r,o,d,c,u,m,p,f,h,g,v,x,y,j=');
     }
