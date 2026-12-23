@@ -7,6 +7,8 @@
   "codexExplorerMenu.tabs.closeTab": "关闭标签页",
   "codexExplorerMenu.tabs.inProgress": "进行中",
   "codexExplorerMenu.tabs.chatHistory": "聊天历史",
+  "codexExplorerMenu.tabs.openWorkspace": "打开工作区",
+  "codexExplorerMenu.workspace.notDirectory": "无法打开工作区，因为“{path}”不是文件夹。",
   "codexExplorerMenu.history.deleteChat": "删除",
   "codexExplorerMenu.history.confirmArchive": "确认归档",
   "codexExplorerMenu.history.confirmDelete": "确认删除",

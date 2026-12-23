@@ -46,31 +46,37 @@ function QuickDeleteButton({target, onRequest}) {
         children:(0,r.jsx)(n("bf6R").r5, {"aria-hidden":true})
     });
 }
-function quickDeleteTarget(hostId, threadId, status) {
+function historyActionTarget(hostId, threadId, status) {
     if (hostId !== "local" || typeof threadId !== "string" ||
         !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(threadId) ||
-        !["idle","error","stopped"].includes(status)) return null;
+        !["idle","error","stopped","loading"].includes(status)) return null;
     return {hostId,threadId};
 }
 
 function historyRail(props, rail, primary, canArchive, confirmation, request, menuState) {
-    const target = quickDeleteTarget(props.hostId, props.quickDeleteId, props.statusState?.type);
-    if (confirmation?.target && (!canArchive || primary != null ||
+    const status = props.statusState?.type;
+    const working = status === "loading";
+    const target = historyActionTarget(props.hostId, props.quickDeleteId, status);
+    if (working && confirmation && (props.historyMenu || target)) request(false);
+    else if (confirmation?.target && (!canArchive || primary != null ||
         confirmation.target.threadId !== target?.threadId)) request(false);
     if (primary != null || (!props.historyMenu && !(target && rail))) return [rail, 0];
     const menu = props.historyMenu && d.createElement(props.historyMenu, {historyMenuState:menuState});
-    const quickDelete = target && rail && {target, onRequest:request};
-    const actions = rail ? d.cloneElement(rail, {quickDelete, historyMenu:menu}) :
+    if (working && !menu) return [null, -Number(canArchive)];
+    const quickDelete = !working && target && rail && {target, onRequest:request};
+    const hideArchive = working && canArchive;
+    const actions = rail ? d.cloneElement(rail, {quickDelete, historyMenu:menu, hideArchive}) :
         historyActions(d.createElement("div", {className:X}), null, menu);
-    return [actions, Number(!!quickDelete) + Number(!!menu)];
+    // The native status takes the delete slot while the turn is running.
+    return [actions, Number(working || !!quickDelete) + Number(!!menu) - Number(hideArchive)];
 }
 
-function historyActions(rail, quickDelete, menu) {
+function historyActions(rail, quickDelete, menu, hideArchive) {
     if (!quickDelete && !menu) return rail;
     const props = {style:{...rail.props.style, width:"max-content", gap:"4px"}};
     if (menu) props["data-ide-history-actions"] = "";
     return d.cloneElement(rail, props,
         quickDelete && (0,r.jsx)(QuickDeleteButton, quickDelete, quickDelete.target.threadId),
-        rail.props.children,
+        hideArchive ? null : rail.props.children,
         menu);
 }

@@ -27,6 +27,12 @@ const historyCss = `
   [data-ide-history] [data-ide-history-space=open] {
     min-width:calc(var(--ide-action-count) * (max(20px, var(--control-size-4xs, 1.25rem)) + 4px) + 8px);
   }
+  /* Keep the same native status animation running beside the overflow menu. */
+  [data-ide-history] .group:is(:hover,:focus-visible,:has(:focus-visible)) [data-ide-history-working] > span,
+  [data-ide-history] [data-ide-history-space=open][data-ide-history-working] > span {
+    display:flex;
+    margin-inline-end:24px;
+  }
   [data-ide-history-toggle] {
     display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0;
     background:transparent; border:0; color:inherit; cursor:pointer; -webkit-app-region:no-drag;
@@ -56,7 +62,9 @@ function historyIcon(name, open = false) {
       el('path',{fillRule:'evenodd',d:frame + left + (open ? '' : right)}));
   }
   return el('svg', {width:16,height:16,viewBox:'0 0 16 16',fill:'none',stroke:'currentColor',
-    strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true}, el('path',{d:'M3.5 3.5l9 9m0-9-9 9'}));
+    strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true}, el('path',{d:name === 'folder'
+      ? 'M1.5 5.5V4A1.5 1.5 0 0 1 3 2.5h3l2 2h5A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12Z'
+      : 'M3.5 3.5l9 9m0-9-9 9'}));
 }
 
 // Home loads the thread overflow menu separately. Share its module, but bind
@@ -74,10 +82,18 @@ function loadHistoryOverflow() {
   });
 }
 
-function historyItems(items) {
+function historyItems(items, intl, cwd) {
   const result = [];
   for (const item of items) {
     if (item.id === 'archive-thread') continue;
+    if (item.id === 'rename-thread') {
+      result.push({
+        id:'open-workspace', icon:historyIcon('folder'),
+        message:{id:'codexExplorerMenu.tabs.openWorkspace', defaultMessage:ideText(intl, 'openWorkspace')},
+        enabled:!!cwd, selectAfterClose:true,
+        onSelect:() => n('TL6G').O.dispatchMessage('codex-ide-open-workspace', {cwd})
+      });
+    }
     if (item.type === 'separator' && (!result.length || result.at(-1).type === 'separator')) continue;
     result.push(item);
   }
@@ -88,18 +104,20 @@ function historyItems(items) {
 function CodexHistoryMenu({historyMenuState}) {
   const R = historyReact, el = historyElement;
   const row = R.useContext(HistoryMenuContext);
+  const intl = n('Wm8S').w();
   const scope = n('fo2r').g(n('OWtl').u);
   const {Menu, chat} = row;
   const {conversationId, hostId} = chat;
   const target = {hostId, threadId:conversationId};
   const title = scope.get(n('m22M').h, target) ?? chat.title;
   const cwd = scope.get(n('Biv6').C9, target)?.cwd ?? chat.cwd;
+  const local = (hostId ?? 'local') === 'local' && typeof cwd === 'string' && /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(cwd);
   const stop = event => event.stopPropagation();
   return el('span', {'data-ide-history-menu':'', onPointerDown:stop, onClick:stop,
     onMouseDown:stop, onDoubleClick:stop, onKeyDown:stop},
     Menu && el(Menu, {
       conversationId, hostId, title, cwd, canPin:false, windowShortcuts:false,
-      dropdownAlign:'end', historyItems, historyMenuState
+      dropdownAlign:'end', historyItems:items => historyItems(items, intl, local ? cwd : undefined), historyMenuState
     }));
 }
 

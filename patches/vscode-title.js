@@ -51,10 +51,37 @@ function registerCodexTitlePart(part) {
   }});
 }
 
-function codexToolbarMessage(view, msg) {
-  if (msg?.type !== 'codex-ide-toolbar') return false;
+async function openCodexWorkspace(view, cwd, {host, workspace, fs, notifications}) {
+  if (typeof cwd !== 'string' || cwd.includes('\0')) return;
+  const path = cwd.replaceAll('\\', '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\//, '');
+  if (!/^(?:[a-z]:\/|\/\/(?![.?]\/)[^/]+\/[^/]+)/i.test(path)) return;
+  try {
+    const current = workspace.getWorkspace();
+    const uri = current.folders[0]?.uri ?? view.extension.location;
+    const folderUri = uri.constructor.file(path);
+    // Avoid reloading the chat when this folder is already open on its own.
+    if (workspace.isCurrentWorkspace(folderUri)) return;
+    const stat = await fs.stat(folderUri);
+    if (!stat.isDirectory) {
+      const labels = CODEX_WORKSPACE_LABELS;
+      const lang = /^zh\b/i.test(globalThis._VSCODE_NLS_LANGUAGE) ? 'zh' : 'en';
+      throw Error(labels.notDirectory[lang].replace('{path}', () => folderUri.fsPath));
+    }
+    await host.openWindow([{folderUri}], {forceReuseWindow:true, remoteAuthority:null});
+  } catch (error) {
+    notifications.error(error);
+  }
+}
+
+function codexToolbarMessage(view, msg, getServices) {
+  if (msg?.type !== 'codex-ide-toolbar' && msg?.type !== 'codex-ide-open-workspace') return false;
   const id = view.extension?.id?.value ?? view.extension?.id;
-  if (id?.toLowerCase() !== 'openai.chatgpt' || view.providedViewType !== 'chatgpt.sidebarSecondaryView') return false;
+  if (id?.toLowerCase() !== 'openai.chatgpt') return false;
+  if (msg.type === 'codex-ide-open-workspace') {
+    void openCodexWorkspace(view, msg.cwd, getServices());
+    return true;
+  }
+  if (view.providedViewType !== 'chatgpt.sidebarSecondaryView') return false;
   const doc = view.element?.ownerDocument;
   codexTitleParts.get(doc)?.(view, msg.ready === true);
   return true;

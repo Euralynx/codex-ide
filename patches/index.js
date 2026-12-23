@@ -93,13 +93,16 @@ function workbench(text) {
 
   // Observe host-to-webview notifications before delivery, including background tabs.
   // Resolve the service identifiers from this build instead of hard-coding minified names.
+  const bindings = [...text.matchAll(/(?:\bvar |,)([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService|hostService|notificationService)"\)/g)];
   const service = name => {
-    const matches = [...text.matchAll(/\bvar ([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService)"\)/g)]
-      .filter(m => m[2] === name);
+    const matches = bindings.filter(m => m[2] === name);
     if (matches.length !== 1) throw Error('Cannot identify ' + name);
     return matches[0][1];
   };
-  text = replaceOnce(text, message, message + 'if(codexToolbarMessage(this,f)||codexInlineDiff.subscribe(this,f,' +
+  text = replaceOnce(text, message, message + 'if(codexToolbarMessage(this,f,' +
+    '()=>this._instantiationService.invokeFunction(s=>({host:s.get(' + service('hostService') +
+    '),workspace:s.get(' + service('contextService') + '),fs:s.get(' + service('fileService') +
+    '),notifications:s.get(' + service('notificationService') + ')})))||codexInlineDiff.subscribe(this,f,' +
     '()=>this._instantiationService.invokeFunction(s=>({editors:s.get(' + service('editorService') +
     '),models:s.get(' + service('textModelService') + '),bulk:s.get(' + service('IWorkspaceEditService') +
     '),fs:s.get(' + service('fileService') + ')}))))return;');
@@ -112,7 +115,8 @@ function workbench(text) {
     'services.get(' + service('textFileService') + ')]));';
   text = text.slice(0, offset) + observe + text.slice(offset);
   const diff = replaceOnce(snippet('vscode-diff.js'), 'CODEX_DIFF_LABELS', localizedMessages('diff'));
-  return diff + '\n' + snippet('vscode-title.js') + '\n' + snippet('selection-drop.js') + '\n' + text;
+  const title = replaceOnce(snippet('vscode-title.js'), 'CODEX_WORKSPACE_LABELS', localizedMessages('workspace'));
+  return diff + '\n' + title + '\n' + snippet('selection-drop.js') + '\n' + text;
 }
 
 // Read the same monochrome asset as Codex's "Usage remaining" menu.
@@ -366,9 +370,10 @@ const recipes = [
       text = replaceOnce(text, run, run.replace(',', ',confirmation?.target?confirmation.confirm():'));
       const slot = modern ? 'rm&&"min-w-[26px]",ey),' : 'rS&&"min-w-[26px]",eb),';
       text = replaceOnce(text, slot, slot + '...e.historyMenu&&' + meta +
-        '&&{"data-ide-history-space":' + open + '?"open":"idle",style:{"--ide-action-count":' + count + '}},');
+        '&&{"data-ide-history-space":' + open + '?"open":"idle","data-ide-history-working":' +
+        'e.statusState?.type==="loading"?"":void 0,style:{"--ide-action-count":' + count + '}},');
       const end = modern ? 'w=x[38],w}function eu(e)' : 'w=x[38],w}function es(e)';
-      text = replaceOnce(text, end, end.replace(',w}', ',historyActions(w,e.quickDelete,e.historyMenu)}'));
+      text = replaceOnce(text, end, end.replace(',w}', ',historyActions(w,e.quickDelete,e.historyMenu,e.hideArchive)}'));
       const actions = modern ? 'let rr=eg,ra=' : 'let n9=ec;';
       const current = modern ? 'rr' : 'n9';
       const args = ['e', rail, primary, canArchive, 'confirmation', set, '[' + open + ',' + toggle + ']'];

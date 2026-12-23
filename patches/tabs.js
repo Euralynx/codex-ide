@@ -86,30 +86,45 @@ function CodexChatTabs({title, tasks, titles, busy}) {
   const newChat = n('Q8aV').p();
   const intl = n('Wm8S').w();
   const active = d.Sq('/local/:conversationId')?.params?.conversationId ?? '';
+  const {pathname, state, key} = d.YW();
+  const {isFetching} = n('u0fC').H();
   const draft = ideText(intl, 'newChat', 'codex.taskRow.title');
   const closeLabel = ideText(intl, 'closeTab');
-  const store = window[ideTabStore] ??= {ids:[], seeded:false};
+  const store = window[ideTabStore] ??= {ids:[], initialKey:key, startup:'waiting'};
   const [revision, redraw] = R.useReducer(x => x + 1, 0);
   const strip = R.useRef(null);
   const chats = R.useMemo(() => tasks.flatMap(item => item.conversation ? [item.conversation] : []), [tasks]);
+  // The home route mounts before history arrives. A requested draft or a
+  // direct link to a thread takes precedence over automatic navigation.
+  const restoring = store.startup !== 'done' && store.initialKey === key && !active && pathname === '/' &&
+    state?.focusComposerNonce == null && !state?.prefillPrompt && !state?.prefillComposerDraft;
+  const latest = chats[0];
+  R.useEffect(() => {
+    if (!restoring || store.startup !== 'waiting') return;
+    if (!isFetching && latest?.conversationId) {
+      // The home and thread headers share this flag across remounts.
+      store.startup = 'opening';
+      if (n('E8Sp').B(scope, latest.conversationId, latest.hostId) !== false) return;
+    }
+    function startDraft(event) {
+      if (!event.target.closest?.('[data-codex-composer-root]')) return;
+      store.startup = 'done';
+      redraw();
+    }
+    document.addEventListener('input', startDraft, true);
+    return () => document.removeEventListener('input', startDraft, true);
+  }, [restoring, isFetching, latest, scope, store]);
   const visible = R.useMemo(() => {
+    if (restoring) return [];
     const recent = chats.map(chat => chat.conversationId);
     const next = store.ids.filter(id => id === active || (id && (!recent.length || recent.includes(id))));
-    if (!store.seeded && recent.length) {
-      if (!next.includes(active)) next.push(active);
-      for (const id of recent) {
-        if (next.length >= 3) break;
-        if (!next.includes(id)) next.push(id);
-      }
-    }
     if (!next.includes(active)) next.push(active);
     return next;
-  }, [revision, active, chats, store]);
+  }, [revision, restoring, active, chats, store]);
   R.useLayoutEffect(() => {
-    // Codex can deliver the active chat before the rest of the recent list.
-    if (visible.length >= 3) store.seeded = true;
+    if (!restoring) store.startup = 'done';
     store.ids = visible;
-  }, [visible, store]);
+  }, [restoring, visible, store]);
 
   const keys = R.useMemo(() => visible.filter(Boolean).map(threadId => ({
     hostId:chats.find(chat => chat.conversationId === threadId)?.hostId ?? 'local', threadId
@@ -142,7 +157,6 @@ function CodexChatTabs({title, tasks, titles, busy}) {
   }
   function close(id) {
     const rest = visible.filter(key => key !== id);
-    store.seeded = true;
     store.ids = rest;
     if (id === active) visit(rest[Math.min(visible.indexOf(id),rest.length-1)]);
     else redraw();
@@ -161,7 +175,8 @@ function CodexChatTabs({title, tasks, titles, busy}) {
     visible.map((id,index) => {
       const selected = id === active;
       const name = id ? (selected && typeof title === 'string' && title) ||
-        names.find(item => item.threadId === id)?.title || draft : draft;
+        names.find(item => item.threadId === id)?.title ||
+        chats.find(chat => chat.conversationId === id)?.title || '…' : draft;
       return el('div', {key:id || 'draft', 'data-ide-tab':'',
         onMouseDown(event) { if (event.button === 1) event.preventDefault(); },
         onAuxClick(event) { if (event.button === 1 && (id || visible.length > 1)) { event.preventDefault(); close(id); } }},

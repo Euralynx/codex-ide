@@ -63,8 +63,15 @@ function CodexReviewSummary({threadId}) {
   const [{files, revision, busy, failed}, setReview] = d.useState({files:[]});
   const [expanded, setExpanded] = d.useState(false);
   const bridge = n('TL6G').O;
+  // A resumed chat can belong to another folder than the current VS Code window.
+  const target = d.useMemo(() => ({hostId:'local', threadId}), [threadId]);
+  const read = n('fo2r')._, turns = n('tQme');
+  const cwd = read(n('Biv6').C9, target)?.cwd;
+  const latest = read(turns.q, target)?.at(-1);
+  const turn = read(turns.A, latest ?? null);
+  const turnId = turn?.turnId, turnCwd = turn?.params?.cwd;
   d.useLayoutEffect(() => {
-    const subscribe = () => bridge.dispatchMessage('codex-ide-review', {threadId:threadId ?? ''});
+    const subscribe = () => bridge.dispatchMessage('codex-ide-review', {threadId, cwd, turnId, turnCwd});
     const unsubscribe = bridge.subscribe('codex-ide-summary', msg => {
       if (msg.threadId === threadId) setReview(msg);
     });
@@ -75,7 +82,7 @@ function CodexReviewSummary({threadId}) {
       window.removeEventListener('focus', subscribe);
       bridge.dispatchMessage('codex-ide-review', {threadId:threadId ?? '', detach:true});
     };
-  }, [threadId, bridge]);
+  }, [threadId, bridge, cwd, turnId, turnCwd]);
 
   if (!files.length) return null;
   const title = ideText(intl, files.length === 1 ? 'file' : 'files').replace('{count}', files.length);
@@ -105,7 +112,7 @@ function CodexReviewSummary({threadId}) {
         const slash = path.lastIndexOf('/');
         return el('div', {key:path, className:'review-row'},
           el('button', {type:'button', className:'review-main', 'aria-label':path + ' +' + added + ' −' + removed, disabled:deleted,
-            onClick:() => bridge.dispatchMessage('codex-ide-review', {threadId, path})},
+            onClick:() => bridge.dispatchMessage('codex-ide-review', {threadId, path, revision})},
             el('span', {className:'review-name'}, path.slice(slash + 1)),
             el('span', {className:'review-dir'}, path.substring(0, slash)),
             ...counts(added, removed)), ...actions(path));

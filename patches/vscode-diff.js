@@ -10,8 +10,8 @@ const codexInlineDiff = (() => {
   const tracked = new WeakSet();
 
   function filePath(path, root) {
-    if (!path || path === '/dev/null') return;
-    path = path.replaceAll('\\', '/').replace(/^\/\/\?\//, '');
+    if (typeof path !== 'string' || !path || path === '/dev/null') return;
+    path = path.replaceAll('\\', '/').replace(/^\/\/\?\/UNC\//i, '//').replace(/^\/\/\?\//, '');
     if (!/^(?:[a-z]:\/|\/\/)/i.test(path)) {
       if (!root || path.startsWith('/') || path.split('/').includes('..')) return;
       path = root.replaceAll('\\', '/').replace(/\/$/, '') + '/' + path.replace(/^\.\//, '');
@@ -692,7 +692,7 @@ const codexInlineDiff = (() => {
   }
 
   function reviewFiles(review) {
-    const root = (filePath(review.root) ?? '').replace(/\/?$/, '/').toLowerCase();
+    const root = review.root?.replace(/\/?$/, '/').toLowerCase();
     const entries = [];
     for (const file of review.files.values()) {
       if (file.restored && !file.preview) continue;
@@ -703,7 +703,7 @@ const codexInlineDiff = (() => {
         removed += block.removed.length;
       }
       if (!added && !removed) continue;
-      const path = file.path.toLowerCase().startsWith(root) ? file.path.slice(root.length) : file.path;
+      const path = root && file.path.toLowerCase().startsWith(root) ? file.path.slice(root.length) : file.path;
       entries.push({file, row:{path, added, removed, deleted:file.deleted}});
     }
     return entries;
@@ -825,6 +825,35 @@ const codexInlineDiff = (() => {
     return typeof id === 'string' && id.toLowerCase() === 'openai.chatgpt';
   }
 
+  function reviewRoot(threadId, turnId) {
+    const info = roots.get(threadId);
+    if (turnId && info?.turnId === turnId) return info.turnCwd ?? info.cwd;
+    // A new turn can start before the previous review is replaced.
+    const previous = reviews.get(threadId);
+    if (info?.turnId && previous?.turnId === turnId && previous?.root) return previous.root;
+    return info?.cwd;
+  }
+
+  // Diff notifications and the chat's directory can arrive in either order.
+  // Never guess a relative path from the window's workspace, even with one folder.
+  function rememberRoot(threadId, cwd, turnId, turnCwd) {
+    if (!threadId) return;
+    const info = roots.get(threadId) ?? {};
+    info.cwd = filePath(cwd) ?? info.cwd;
+    const directory = filePath(turnCwd);
+    if (turnId && (directory || turnId !== info.turnId)) Object.assign(info, {turnId, turnCwd:directory});
+    roots.set(threadId, info);
+    const previous = reviews.get(threadId);
+    if (!previous?.diff) return;
+    const root = reviewRoot(threadId, previous.turnId);
+    if (!root || previous.root === root) return;
+    // Replace the review so pending actions against the old paths are invalidated.
+    const files = parse(previous.diff, root, previous.files);
+    reviews.set(threadId, {...previous, root, files, revision:++revision, failed:false, busy:false});
+    if (activeThread === threadId) activate(threadId);
+    else publish(threadId);
+  }
+
   function observe(view, message, services) {
     try {
       if (!isCodex(view)) return;
@@ -838,7 +867,7 @@ const codexInlineDiff = (() => {
       // Relative diff headers are rooted in the thread's working directory.
       const thread = type === 'mcp-response' ? message.message?.result?.thread :
         type === 'mcp-notification' && method === 'thread/started' ? params?.thread : undefined;
-      if (thread?.id && typeof thread.cwd === 'string') roots.set(thread.id, thread.cwd);
+      if (thread?.id) rememberRoot(thread.id, thread.cwd);
       if (method === 'thread/deleted') {
         roots.delete(params?.threadId);
         reviews.delete(params?.threadId);
@@ -851,7 +880,7 @@ const codexInlineDiff = (() => {
       const [codeEditors, workspace] = services();
       const folders = workspace.getWorkspace().folders;
       const threadId = live ? params.threadId : thread.id;
-      const root = roots.get(threadId) ?? (folders.length === 1 ? folders[0].uri.fsPath : undefined);
+      const root = reviewRoot(threadId, live ? params.turnId : undefined);
       const previous = reviews.get(threadId);
       let review;
       if (live) {
@@ -865,7 +894,7 @@ const codexInlineDiff = (() => {
         review = {root, files:restoredFiles(thread, root)};
         if (!review.files.size) return;
       }
-      review.uri = folders[0]?.uri ?? textFiles?.files.models[0]?.resource;
+      review.uri = folders[0]?.uri ?? view.extension.location ?? textFiles?.files.models[0]?.resource;
       review.revision = ++revision;
       reviews.delete(threadId);
       reviews.set(threadId, review);
@@ -907,8 +936,9 @@ const codexInlineDiff = (() => {
       // Only open files present in the requesting chat's own patch.
       if (views.get(view) !== threadId) return true;
       const review = reviews.get(threadId);
-      const file = review?.files.get(fileKey(path, review.root));
-      const uri = review?.uri;
+      if (!review || review.revision !== message.revision) return true;
+      const file = reviewFiles(review).find(entry => entry.row.path === path)?.file;
+      const uri = review.uri;
       if (file && !file.deleted && uri && pending(file).length) {
         if (activeThread !== threadId) activate(threadId);
         void getServices().editors.openEditor({resource:uri.constructor.file(file.path)});
@@ -916,6 +946,7 @@ const codexInlineDiff = (() => {
       return true;
     }
     if (!views.has(view)) view._mountDisposables.add({dispose:() => views.delete(view)});
+    rememberRoot(threadId, message.cwd, message.turnId, message.turnCwd);
     views.set(view, threadId);
     if (activeThread !== threadId) activate(threadId);
     else publish(threadId);

@@ -7,6 +7,8 @@
   "codexExplorerMenu.tabs.closeTab": "Close tab",
   "codexExplorerMenu.tabs.inProgress": "In progress",
   "codexExplorerMenu.tabs.chatHistory": "Chat history",
+  "codexExplorerMenu.tabs.openWorkspace": "Open workspace",
+  "codexExplorerMenu.workspace.notDirectory": "Cannot open the workspace because “{path}” is not a folder.",
   "codexExplorerMenu.history.deleteChat": "Delete",
   "codexExplorerMenu.history.confirmArchive": "Confirm archive",
   "codexExplorerMenu.history.confirmDelete": "Confirm deletion",
