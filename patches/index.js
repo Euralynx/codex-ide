@@ -42,6 +42,14 @@ function unique(text, anchor) {
   return at;
 }
 
+// Capture bindings from a unique piece of the native component. A changed
+// or ambiguous signature must fail during planning, before any files are written.
+function capture(text, pattern) {
+  const matches = [...text.matchAll(pattern)];
+  if (matches.length !== 1) throw Error('Expected one Codex match for ' + pattern.source);
+  return matches[0];
+}
+
 function workbench(text) {
   const call = /this\._registerMessageHandler\(([\w$]+)\),this\._webviewFindWidget&&([\w$]+)\.appendChild\(/g;
   const matches = [...text.matchAll(call)];
@@ -109,7 +117,7 @@ function workbench(text) {
 
 // Read the same monochrome asset as Codex's "Usage remaining" menu.
 // Only the SVG path coordinates are needed, never the menu's code or markup.
-const usageIcon = {hint:'801801', find:'name:"usage-limits-light-16"'};
+const usageIcon = {hint:'21628', previous:'801801', find:'name:"usage-limits-light-16"'};
 function usagePaths(file) {
   if (!file) return [];
   const text = fs.readFileSync(file, 'utf8');
@@ -121,41 +129,43 @@ function usagePaths(file) {
 
 const historyMenuAsset = {
   hint:'698949', find:'ZbbI(e,t,n){n.d(t,{K:', marker:'codex-ide-history-overflow',
-  requires:['getItems:ra,renderItem:', 'leadingItems:tR'],
+  requires:['leadingItems:', 'preserveBrowserContextMenu:!0', 'c=n("PsLZ")'],
   edit(text) {
-    // Let a history row control its menu using Codex's own hover/highlight state.
-    text = replaceOnce(text, '[ns,nl]=(0,c.useState)(!1)',
-      'localMenuState=(0,c.useState)(!1),[ns,nl]=e.historyMenuState??localMenuState');
-    // Filter before Codex creates the dropdown and its keyboard handlers.
-    return replaceOnce(text, 'getItems:ra,renderItem:',
-      '/* codex-ide-history-overflow */getItems:e.historyItems?async()=>e.historyItems(await ra()):ra,renderItem:');
+    const [state, pair] = capture(text, /(\[\w+,\w+\])=\(0,c\.useState\)\(!1\)/g);
+    const [menu, items] = capture(text, /getItems:(\w+),renderItem:/g);
+    text = replaceOnce(text, state, 'localMenuState=(0,c.useState)(!1),' + pair +
+      '=e.historyMenuState??localMenuState');
+    return replaceOnce(text, menu, '/* codex-ide-history-overflow */getItems:e.historyItems?' +
+      'async()=>e.historyItems(await ' + items + '()):' + items + ',renderItem:');
   }
 };
 
-// Share Codex's post-confirmation action, including its pending state, route
-// change, optimistic removal and error handling. Other delete dialogs keep it too.
+// Reuse Codex's own confirmed action, including optimistic removal and retries.
 const historyDeleteAsset = {
-  hint:'854784', find:'NQJQ(e,t,a){a.d(t,{ConfirmThreadDeletion:', marker:'codex-ide-history-delete',
-  requires:['deleteConversation(a.threadId)', 'd.onDeleted?.()', 'onRetry:s'],
+  hint:'898435', previous:'854784', find:'{ConfirmThreadDeletion:()=>', marker:'codex-ide-history-delete',
+  requires:['deleteConversation(a.threadId)', '.onDeleted?.()', 'onRetry:s'],
   edit(text) {
-    const start = unique(text, 'async function(e,{threads:t,setPending:a,onRetry:s,onClose:o,leaveDeletedRoute:l,...d})');
-    const end = unique(text, '(h,{...t,onClose:a})');
-    if (end < start || text[end - 1] !== '}') throw Error('Unexpected Codex delete action.');
+    const [dialog, name] = capture(text, /DeleteThreadDialog:\(\)=>([\w$]+)/g);
+    const start = capture(text, /async function\(e,\{threads:t,setPending:a,onRetry:s,onClose:\w+,leaveDeletedRoute:\w+,\.\.\.\w+\}\)/g).index;
+    const end = capture(text, /\([A-Za-z]+,\{\.\.\.t,onClose:a\}\)/g).index;
     const action = text.slice(start, end);
+    if (!action.endsWith('}') || !action.includes('deleteConversation(a.threadId)'))
+      throw Error('Unexpected Codex delete action.');
     text = text.slice(0, start) + 'deleteConfirmed' + text.slice(end);
-    text = replaceOnce(text, 'DeleteThreadDialog:()=>v', 'DeleteThreadDialog:()=>v,deleteConfirmed:()=>deleteConfirmed');
-    return replaceOnce(text, 'function v(e){', '/* codex-ide-history-delete */\nconst deleteConfirmed=' +
-      action + ';\nfunction v(e){');
+    text = replaceOnce(text, dialog, dialog + ',deleteConfirmed:()=>deleteConfirmed');
+    const component = 'function ' + name + '(e){';
+    return replaceOnce(text, component, '/* codex-ide-history-delete */\nconst deleteConfirmed=' +
+      action + ';\n' + component);
   }
 };
 
 // Codex bundles the same header twice, with different minified bindings.
 // Either copy can be registered first, depending on the initial route.
-function historyHeader(hint, header, jsx, back, visible, action, pair, title, titles, busy, tasks) {
-  const find = 'njNY(e,t,n){n.d(t,{Header:()=>' + header + '});var ' + jsx + '=n("Kkz8")';
+function historyHeader(hint, previous, header, jsx, back, visible, action, pair, title, busy, tasks) {
+  const find = '(e,t,n){n.d(t,{Header:()=>' + header + '});var ' + jsx + '=n("Kkz8")';
   const marker = 'codex-ide-history-' + header;
   return {
-    hint, find, marker,
+    hint, previous, find, marker,
     requires: ['m=n("ygO2")', 'n("u0fC")', 'n("Wm8S")', 'function ed(e)',
       'header.recentChats', 'codex.recentTasksMenu.search', 'open-recent-tasks-menu'],
     edit(text, iconFile, menuFile) {
@@ -166,6 +176,7 @@ function historyHeader(hint, header, jsx, back, visible, action, pair, title, ti
       const end = unique(text, 'description:"Back button label for returning to the previous screen"');
       if (end < start) throw Error('Unexpected Codex header layout.');
       let body = text.slice(start, end);
+      const [, titleSignal] = capture(body, /(\w+)=\w+\.i\(\w+\.u,\(e,\{get:t\}\)=>e\.map\(e=>\{let n=t\(\w+\.o,e\)\?\.summary/g);
       body = replaceOnce(body, visible + '?' + call + '(' + back + ',{onClick:' + action + '}):null,', '');
       body = replaceOnce(body, 'showBackButton:' + visible, 'showBackButton:!1');
       const [settings, newChat] = header === 'eg' ? ['k.t', 'y.B'] : ['x.t', 'w.B'];
@@ -174,19 +185,22 @@ function historyHeader(hint, header, jsx, back, visible, action, pair, title, ti
       const [fallback, actions] = pair.split(',');
       body = replaceOnce(body, 'extension:py-row-y",children:[' + pair + ']',
         'extension:py-row-y",children:' + call + '(CodexToolbar,{fallback:' + fallback +
-        ',actions:' + actions + ',title:' + title + ',titles:' + titles + ',busy:' + busy + ',tasks:' + tasks + '})');
+        ',actions:' + actions + ',title:' + title + ',titles:' + titleSignal + ',busy:' + busy + ',tasks:' + tasks + '})');
       body = replaceOnce(body, 'className:"draggable extension:px-panel"',
         '"data-ide-chat-header":"",className:"draggable extension:px-panel"');
       const row = header === 'eg' ? 'T.h' : 'j.h';
       body = replaceOnce(body, '(' + row + ',{conversationId:n.conversation.conversationId,',
         '(CodexHistoryRow,{chat:n.conversation,conversationId:n.conversation.conversationId,');
+      const history = replaceOnce(replaceOnce(snippet('history.js'), 'HISTORY_MENU_CHUNK', menuChunk),
+        'HISTORY_ROW', row);
       body = replaceOnce(body, 'function ed(e)', '/* ' + marker + ' */\n' +
-        webviewMessages('tabs') + replaceOnce(snippet('history.js'), 'HISTORY_MENU_CHUNK', menuChunk) +
+        webviewMessages('tabs') + history +
         '\n' + snippet('tabs.js') + '\nfunction ed(e)');
       const result = text.slice(0, start) + body + text.slice(end);
       // Only the thread page passes this menu. Leave other header actions intact.
-      return header === 'ef' ? replaceOnce(result, 'allowInitialRouteBack:R,onBack:u,title:c,trailing:h',
-        'allowInitialRouteBack:R,onBack:u,title:c') : result;
+      if (header !== 'ef') return result;
+      const [trailing] = capture(result, /allowInitialRouteBack:\w+,onBack:u,title:c,trailing:h/g);
+      return replaceOnce(result, trailing, trailing.slice(0, -',trailing:h'.length));
     }
   };
 }
@@ -195,37 +209,42 @@ function historyHeader(hint, header, jsx, back, visible, action, pair, title, ti
 const recipes = [
   historyMenuAsset,
   historyDeleteAsset,
-  historyHeader('258045', 'eg', 'a', 'ek', '_', 'A', 'i,l', 'w', 'F', 'B', 'M'),
-  historyHeader('360989', 'ef', 'r', 'ex', 'A', 'C', 'a,o', 'b', 'N', 'L', 'P'),
+  historyHeader('408433', '258045', 'eg', 'a', 'ek', '_', 'A', 'i,l', 'w', 'B', 'M'),
+  historyHeader('276539', '360989', 'ef', 'r', 'ex', 'A', 'C', 'a,o', 'b', 'L', 'P'),
   {
     hint:'900418',
-    find:'"data-above-composer-conversation-id":rr',
+    find:'CodexComposerAdapter:()=>',
     marker:'codex-ide-review-summary',
-    requires:['d=n("PsLZ")', 'c=n("Wm8S")', 'tJ=a.g(J.P)', 'let re="local"===tJ.value.kind?tJ.value.conversationId:null'],
+    requires:['d=n("PsLZ")', 'c=n("Wm8S")', '"data-above-composer-conversation-id":', '"data-codex-composer-root":'],
     edit(text) {
-      text = replaceOnce(text, 'tK=tD[290],tK}function eO(e)',
-        'tK=tD[290],(0,r.jsx)(CodexReviewLayout,{threadId:"main"===tJ.value.placement?re:null,children:tK})}function eO(e)');
+      const [, id, mode] = capture(text, /let (\w+)="local"===(\w+)\.value\.kind\?\2\.value\.conversationId:null/g);
+      const [end, root] = capture(text, /:(\w+)=\w+\[\d+\],\1(?=\}function \w+\(e\)\{return"plan-mode"===e\.id)/g);
+      text = replaceOnce(text, end, end.slice(0, -root.length) + '(0,r.jsx)(CodexReviewLayout,' +
+        '{threadId:"main"===' + mode + '.value.placement?' + id + ':null,children:' + root + '})');
       return replaceOnce(text, 'function eG(e)', reviewContext('d') + webviewMessages('review') +
         'Object.assign(ideMessages,' + localizedMessages('diff') + ');\n' +
         snippet('review-summary.js') + '\nfunction eG(e)');
     }
   },
   {
-    hint:'801801',
-    find:'ComposerUtilityBar:()=>oT',
+    hint:'21628', previous:'801801',
+    find:'ComposerUtilityBar:()=>',
     marker:'codex-ide-review-mode',
-    requires:['h=o("PsLZ")', 'let tC=(0,h.memo)', 'oG=ts||eV?oC:null'],
+    requires:['h=o("PsLZ")', 'n=o("Kkz8")'],
     edit(text) {
-      text = replaceOnce(text, 'function oT(e)', '/* codex-ide-review-mode */' +
-        reviewContext('h') + 'function oT(e)');
+      const [, bar] = capture(text, /ComposerUtilityBar:\(\)=>(\w+)/g);
+      const [, picker] = capture(text, /let (\w+)=\(0,h\.memo\)/g);
+      const component = 'function ' + bar + '(e)';
+      text = replaceOnce(text, component, '/* codex-ide-review-mode */' + reviewContext('h') + component);
       // Only move the run-location picker. Some layouts put the project picker here.
-      return replaceOnce(text, 'children:[oH,oU,null,oG,oq,null,oK]',
-        'children:[oH,oU,null,(0,n.jsx)(codexReviewContext.Consumer,' +
-        '{children:layout=>layout?layout.utility(oG,oG?.type===tC):oG}),oq,null,oK]');
+      const [children, mode] = capture(text, /children:\[\w+,\w+,null,(\w+),\w+,null,\w+\]/g);
+      return replaceOnce(text, children, children.replace(',' + mode + ',',
+        ',(0,n.jsx)(codexReviewContext.Consumer,{children:layout=>layout?layout.utility(' +
+        mode + ',' + mode + '?.type===' + picker + '):' + mode + '}),'));
     }
   },
   {
-    hint:'264708',
+    hint:'552380', previous:'264708',
     find:'uU9h(e,t,i){i.d(t,{m:()=>C})',
     marker:'codex-ide-history-toolbar-tooltips',
     requires:['triggerRef:h,contentRef:d', 'B?.triggerRef.current'],
@@ -237,114 +256,124 @@ const recipes = [
     }
   },
   {
-    hint: '752753',
-    find: '"add-context-file",rv.view.dom',
-    marker: 'local-codex-file-drop-v1',
-    requires: ['p=n("PsLZ")', 'ia="/"===', 'addFileDescriptorsAsMentions:dH',
-      'q=n("fo2r")', 'tt=n("gPv1")', 'dD=n("F9Qp")', 'q.y(tt.Q)', 'n("vuOj")',
-      'text$:m,input:p,attachmentRef:h', 'isResponseInProgress:w,isImageOrVoiceActive:b'],
+    hint:'414724', previous:'752753',
+    find:'addFileDescriptorsAsMentions:',
+    marker:'local-codex-file-drop-v1',
+    requires:['n("PsLZ")', 'n("fo2r")', 'n("gPv1")', 'n("F9Qp")', 'n("vuOj")',
+      'n("GaA7")', 'n("q77y")', 'isResponseInProgress:', 'isImageOrVoiceActive:'],
     edit(text, iconFile) {
-      text = replaceOnce(text, ',rt.o("add-context-file",rv.view.dom,e8);', snippet('composer-drop.js'));
+      const [handler, events, editor, fallback] = capture(text, /,(\w+)\.o\("add-context-file",(\w+)\.view\.dom,(\w+)\);/g);
+      const [, cwd] = capture(text, /,(\w+)="\/"===[\w$]+\|\|\w+\?null:\w+\.Ms\([\w$]+\)/g);
+      text = replaceOnce(text, handler, ',useCodexFiles(' + [editor, cwd, events, fallback].join(',') + ');');
+      const modern = text.includes('clientThreadId:i,open:p');
       // Place the summary against the input itself, below banners and queued turns.
-      text = replaceOnce(text, 'children:[c,u,M.suggestions,M.body,m]',
-        'children:[c,u,M.suggestions,(0,o.jsx)(codexReviewContext.Consumer,' +
-        '{children:layout=>layout?.summary??null}),M.body,m]');
-      // Both the regular and compact permission buttons use this component.
-      text = replaceOnce(text, 'function sJ(e){let t,n,r,i,l=(0,a.c)(7)',
-        reviewContext('p') + 'function sJ(e){let t,n,r,i,l=(0,a.c)(7)');
-      text = replaceOnce(text, 'i=(0,o.jsx)(aL.V,{...n,open:u})',
-        'i=(0,o.jsxs)(o.Fragment,{children:[(0,o.jsx)(aL.V,{...n,open:u}),' +
-        '(0,o.jsx)(codexReviewContext.Consumer,{children:layout=>layout?.modeSlot??null})]})');
-      const model = 'function s6(e){let t,n,r,i,l,u,m,p,h,g=';
+      const [surface, slots] = capture(text, /children:\[\w+,\w+,(\w+)\.suggestions,\1\.body,\w+\]/g);
+      text = replaceOnce(text, surface, surface.replace(slots + '.body',
+        '(0,o.jsx)(codexReviewContext.Consumer,{children:layout=>layout?.summary??null}),' + slots + '.body'));
+      const permission = modern ? 'function sa(e){let t,n,s,i,d,c=(0,a.c)(10)' :
+        'function sJ(e){let t,n,r,i,l=(0,a.c)(7)';
+      text = replaceOnce(text, permission, reviewContext('n("PsLZ")') + snippet('composer-drop.js') + '\n' + permission);
+      const picker = modern ? '(0,o.jsx)(aD.V,{...n,clientThreadId:i,open:p})' : '(0,o.jsx)(aL.V,{...n,open:u})';
+      text = replaceOnce(text, picker, '(0,o.jsxs)(o.Fragment,{children:[' + picker +
+        ',(0,o.jsx)(codexReviewContext.Consumer,{children:layout=>layout?.modeSlot??null})]})');
+
+      const [model] = capture(text, /function \w+\(e\)\{let [\w,]+g=\(0,a\.c\)\(37\),\{feedbackModel:f,fit:v,/g);
       const icon = 'const codexUsagePaths = ' + JSON.stringify(usagePaths(iconFile)) + ';\n';
       text = replaceOnce(text, model, icon + webviewMessages('quota') + snippet('usage.js') + '\n' + model);
       // Propagate response state independently of Codex's cached picker element.
-      text = replaceOnce(text, 'u[13],l}var re=n("CSxw")',
-        'u[13],(0,o.jsx)(CodexUsageActive.Provider,{value:!!p.status.isResponseInProgress&&' +
-        '!p.status.isPersistentTurnSleeping&&!p.view.isQuestionOpen&&!y.isStopping,children:l})}var re=n("CSxw")');
-      return replaceOnce(text, 'children:[l,u,m]}),g[30]=l,g[31]=u,g[32]=m',
-        'children:[l,v&&u?(0,o.jsx)(CodexUsage,{}):null,u,m]}),g[30]=l,g[31]=u,g[32]=m');
+      const [end, result] = capture(text, /\w+\[\d+\],(\w+)\}var \w+=n\("CSxw"\)/g);
+      const [, input] = capture(text, /\{text\$:\w+,input:(\w+),attachmentRef:\w+\}=e/g);
+      const [, status] = capture(text, /(\w+)=function\(\{area:e,view:t,status:n,projects:o,permissions:a,submit:\w+(?:,heading:\w+)?\}\)/g);
+      const provider = '(0,o.jsx)(CodexUsageActive.Provider,{value:!!' + input + '.status.isResponseInProgress&&!' +
+        input + '.status.isPersistentTurnSleeping&&!' + input + '.view.isQuestionOpen&&!' + status + '.isStopping,children:' + result + '})';
+      text = replaceOnce(text, end, end.replace(',' + result + '}', ',' + provider + '}'));
+      const [controls] = capture(text, /children:\[(\w+),u,m\]\}\),g\[30\]=\1,g\[31\]=u,g\[32\]=m/g);
+      return replaceOnce(text, controls, controls.replace(',u,m]', ',v&&u?(0,o.jsx)(CodexUsage,{}):null,u,m]'));
     }
   },
   {
     hint: '613960',
-    find: 'autoReviewStats:C,hookStats:k',
+    find: 'memoryCitationEntries:S,renderUsedSkillsDetails:A,forkDisabled:',
     marker: 'data-codex-turn-fork',
     requires: [
-      'forkDisabled:M,forkLabel:N,isForking:P,onFork:T', 't$=n("ygO2")',
-      'I=n("OHeG")', 'L=n("N3ow")', 'ej=n("bf6R")', 'l=n("i2sC")',
+      'forkDisabled:M,forkLabel:N,isForking:P,onFork:', 'n("ygO2")', 'n("OHeG")', 'n("bf6R")', 'l=n("i2sC")',
       'id:"codex.unifiedDiff.filesChanged"', 'id:"codex.unifiedDiff.editedFiles"', 'inProgressDiffSummary:l'
     ],
     edit(text) {
       // Both the progress row and the completed file card use the same turn renderer.
       text = replaceOnce(text, 'tsP6(e,t,n){n.d(t,{a:()=>ed});',
         'tsP6(e,t,n){n.d(t,{a:()=>codexHiddenTurnDiff});function codexHiddenTurnDiff(){return null}');
-      return replaceOnce(text, 'function nc(e){let t,n,s,l,r,o,d,c,u,m,p,f,h,g,v,x,y,j=',
-        snippet('fork.js') + 'function localOriginalTurnActions(e){let t,n,s,l,r,o,d,c,u,m,p,f,h,g,v,x,y,j=');
+      const [actions, name] = capture(text, /function (\w+)\(e\)\{let t,n,s,l,r,o,d,c,u,m,p,f,h,g,v,x,y,j=/g);
+      return replaceOnce(text, actions, replaceOnce(snippet('fork.js'), 'CODEX_TURN_ACTIONS', name) +
+        actions.replace('function ' + name, 'function localOriginalTurnActions'));
     }
   },
   {
-    hint: '781686',
-    find: 'sentAtMs:p,nowMs:h,weekdayFormat:f',
+    hint: '290654', previous:'781686',
+    find: 'sentAtMs:p,nowMs:',
     marker: 'data-chat-relative-time',
-    requires: ['s=n("Kkz8")', 'a=n("on57")'],
+    requires: ['s=n("Kkz8")', 'n("on57")', 'weekdayFormat:'],
     edit(text) {
-      return replaceOnce(text, 'function c(e){let t,n,c,u=(0,i.c)',
-        snippet('relative-time.js') + 'function originalSentTime(e){let t,n,c,u=(0,i.c)');
+      const [component, name] = capture(text, /function (\w+)\(e\)\{let t,n,\1,u=\(0,i\.c\)\(\d+\),\{className:\w+,sentAtMs:p,nowMs:/g);
+      return replaceOnce(text, component, replaceOnce(snippet('relative-time.js'), 'CODEX_SENT_TIME', name) +
+        component.replace('function ' + name, 'function originalSentTime'));
     }
   },
   {
-    hint: '388825',
-    find: 'useStableTrailingRail:t8',
-    marker: 'data-codex-quick-delete',
-    requires: [
-      'conversationId:eW', 'disabled:tJ', 'isCodexCloudTask:ri', 'renderActions:tu', 'hostId:tX',
-      'l=n("cuHO")', 'u=n("fo2r")', 'd=n("PsLZ")', 'x=n("OWtl")', 'n1=(void 0===tV?0:tV)',
-      '[nj,nP]=(0,d.useState)(!1)', 'then(()=>n("njNY"))).Header'
-    ],
+    hint:'563505', previous:'388825',
+    find:'"min-w-[26px]",',
+    marker:'data-codex-quick-delete',
+    requires:['l=n("cuHO")', 'u=n("fo2r")', 'd=n("PsLZ")', 'n("OWtl")', 'n("bf6R")', 'n("ILBz")',
+      'useStableTrailingRail:', 'isCodexCloudTask:', 'additionalHoverActionCount:'],
     edit(text, iconFile, menuFile, deleteFile) {
-      // The thread already loaded the shared header. Avoid a blank toolbar while
-      // the home page's lazy loader resolves, keeping the lazy path for cold starts.
-      const lazyLoad = 'u._(async()=>(await n.e(';
-      text = replaceOnce(text, 'Z=' + lazyLoad, `Z=function CodexHomeHeader(props){
-    const [Header]=n("PsLZ").useState(()=>n.m?.njNY?n("njNY").Header:LazyHeader);
-    return (0,r.jsx)(Header,props);
-},LazyHeader=` + lazyLoad);
-      const row = 'function eo(e){let t,n,i,o,c,d,h,f,m,g,C,v,_,y,w,x=';
-      text = replaceOnce(text, 'onArchiveRequest:eZ,',
-        'onArchiveRequest:eZ,historyMenu:e.historyMenu,quickDeleteId:null==tu&&!tJ&&!ri?eW:null,');
+      // Use the same module as the native lazy loader on both routes.
+      const [lazy, header] = capture(text, /Z=u\._\(async\(\)=>\(await n\.e\(\d+\)\.then\(\(\)=>n\("(\w+)"\)\)\)\.Header/g);
+      text = replaceOnce(text, lazy, 'Z=function CodexHomeHeader(props){\n' +
+        '    const [Header]=n("PsLZ").useState(()=>n.m?.' + header + '?n("' + header + '").Header:LazyHeader);\n' +
+        '    return (0,r.jsx)(Header,props);\n},LazyHeader=' + lazy.slice(2));
       const chunk = /^(\d+)\./.exec(path.basename(deleteFile))?.[1];
       if (!chunk) throw Error('Cannot locate the Codex delete action.');
-      text = replaceOnce(text, row, webviewMessages('history') +
-        replaceOnce(snippet('quick-delete.js'), 'HISTORY_DELETE_CHUNK', chunk) + '\n' + row);
+      const [, moduleId] = capture(fs.readFileSync(deleteFile, 'utf8'),
+        /(\w+)\(e,t,a\)\{a\.d\(t,\{ConfirmThreadDeletion:/g);
+      const [row] = capture(text, /function \w+\(e\)\{let [\w,]+x=\(0,a\.c\)\(39\),\{onArchive:/g);
+      const quickDelete = replaceOnce(snippet('quick-delete.js'), 'HISTORY_DELETE_CHUNK', chunk)
+        .replaceAll('HISTORY_DELETE_MODULE', JSON.stringify(moduleId));
+      text = replaceOnce(text, row, webviewMessages('history') + quickDelete + '\n' + row);
+
+      // The row and the action rail are separate compiled components. Keep
+      // their bindings together so a layout change cannot mix the two builds.
+      const modern = text.includes('onArchiveRequest:td,hoverCardAlign:rC');
+      const [id, disabled, cloud, custom, request] = modern ?
+        ['ej','e6','ti','e.renderActions','td'] : ['eW','tJ','ri','tu','eZ'];
+      const [confirm, set, open, toggle, canArchive, archive, primary, count, intl, active, meta, rail] = modern ?
+        ['nv','ny','n_','nw','nH','nE','tg','nB','nr','nU','rm','eg'] :
+        ['nE','nA','nj','nP','n$','nF','tx','n1','np','nQ','rh','ec'];
+      for (const token of ['conversationId:' + id, 'disabled:' + disabled, 'isCodexCloudTask:' + cloud, 'renderActions:' + custom,
+        '[' + open + ',' + toggle + ']=(0,d.useState)(!1)', count + '=(void 0===']) {
+        if (!text.includes(token)) throw Error('Missing Codex row binding: ' + token);
+      }
+      const prop = 'onArchiveRequest:' + request + ',';
+      text = replaceOnce(text, prop, prop + 'historyMenu:e.historyMenu,quickDeleteId:null==' +
+        custom + '&&!' + disabled + '&&!' + cloud + '?' + id + ':null,');
       // Store true for archive, or a request bound to the chosen thread for delete.
-      // Use the row's existing focus, Escape and blur handlers for both confirmations.
-      text = replaceOnce(text, '[nE,nA]=(0,d.useState)(!1)',
-        '[confirmation,nA]=(0,d.useState)(!1),nE=!!confirmation');
-      text = replaceOnce(text, 'let rH=eM,rF=nR',
-        'let rH=nQ?historyConfirmLabel(np,confirmation):eM,rF=nR');
-      text = replaceOnce(text, 'autoFocus:!0,"aria-describedby":nm,size:"3xs",color:"danger",variant:"soft"',
-        'autoFocus:!0,"aria-describedby":nm,size:"3xs",color:confirmation?.target?"danger":"secondary",variant:"soft"');
-      text = replaceOnce(text, 'nA(!1),nF?.()', 'nA(!1),confirmation?.target?confirmation.confirm():nF?.()');
-      // Give the timestamp slot the action count even when Codex only reserves 26px.
-      const slot = 'rS&&"min-w-[26px]",eb),';
-      text = replaceOnce(text, slot, slot +
-        '...e.historyMenu&&rh&&{"data-ide-history-space":nj?"open":"idle",style:{"--ide-action-count":n1}},');
-      text = replaceOnce(text, 'w=x[38],w}function es(e)',
-        'w=x[38],historyActions(w,e.quickDelete,e.historyMenu)}function es(e)');
-      return replaceOnce(text, 'let n9=ec;', `let n9=ec;
-if(confirmation?.target && (!n$ || tx!=null || confirmation.target.threadId!==e.quickDeleteId ||
-    !quickDeleteTarget(tX,e.quickDeleteId,tb?.type))) nA(false);
-if(null==tx&&(e.historyMenu||e.quickDeleteId)){
-    const target=ec&&quickDeleteTarget(tX,e.quickDeleteId,tb?.type);
-    if(target||e.historyMenu){
-        const menu=e.historyMenu&&d.createElement(e.historyMenu,{historyMenuState:[nj,nP]});
-        n9=ec?d.cloneElement(ec,{quickDelete:target&&{target,onRequest:nA},historyMenu:menu}):
-            historyActions(d.createElement("div",{className:X}),null,menu);
-        n1+=Number(!!target)+Number(!!menu);
-    }
-}
-`);
+      const state = '[' + confirm + ',' + set + ']=(0,d.useState)(!1)';
+      text = replaceOnce(text, state, '[confirmation,' + set + ']=(0,d.useState)(!1),' + confirm + '=!!confirmation');
+      const label = modern ? 'let rI=eb,rk=nb' : 'let rH=eM,rF=nR';
+      text = replaceOnce(text, label, label.replace('=', '=' + active + '?historyConfirmLabel(' + intl + ',confirmation):'));
+      const [button] = capture(text, /autoFocus:!0,"aria-describedby":\w+,size:"3xs",color:"danger",variant:"soft"/g);
+      text = replaceOnce(text, button, button.replace('"danger"', 'confirmation?.target?"danger":"secondary"'));
+      const run = set + '(!1),' + archive + '?.()';
+      text = replaceOnce(text, run, run.replace(',', ',confirmation?.target?confirmation.confirm():'));
+      const slot = modern ? 'rm&&"min-w-[26px]",ey),' : 'rS&&"min-w-[26px]",eb),';
+      text = replaceOnce(text, slot, slot + '...e.historyMenu&&' + meta +
+        '&&{"data-ide-history-space":' + open + '?"open":"idle",style:{"--ide-action-count":' + count + '}},');
+      const end = modern ? 'w=x[38],w}function eu(e)' : 'w=x[38],w}function es(e)';
+      text = replaceOnce(text, end, end.replace(',w}', ',historyActions(w,e.quickDelete,e.historyMenu)}'));
+      const actions = modern ? 'let rr=eg,ra=' : 'let n9=ec;';
+      const current = modern ? 'rr' : 'n9';
+      const args = ['e', rail, primary, canArchive, 'confirmation', set, '[' + open + ',' + toggle + ']'];
+      return replaceOnce(text, actions, 'let [' + current + ',extraHistoryActions]=historyRail(' +
+        args.join(',') + ');' + count + '+=extraHistoryActions;' + (modern ? 'let ra=' : ''));
     }
   }
 ];
@@ -359,13 +388,15 @@ function locateAssets(dir) {
     .filter(f => f.isFile() && f.name.endsWith('.js')).map(f => f.name);
   const found = new Map();
   const sources = [...recipes, usageIcon];
-  const preferred = names.filter(name => sources.some(r => name.startsWith(r.hint + '.')));
+  const hints = new Set(sources.flatMap(r => [r.hint, r.previous]).filter(Boolean));
+  const preferred = names.filter(name => hints.has(name.split('.')[0]));
   function scan(files, wanted) {
     for (const name of files) {
       const file = path.join(dir, name);
       const bytes = fs.readFileSync(file);
       for (const recipe of wanted) {
-        if (!bytes.includes(recipe.find) && !(recipe.marker && bytes.includes(recipe.marker))) continue;
+        if (!(recipe.marker && bytes.includes(recipe.marker)) &&
+            (!bytes.includes(recipe.find) || recipe.requires?.some(token => !bytes.includes(token)))) continue;
         if (found.has(recipe)) throw Error('Ambiguous Codex module: ' + recipe.hint);
         found.set(recipe, file);
       }

@@ -1,5 +1,6 @@
 // Each composer provides its own turn state, including when the picker is memoized.
-const CodexUsageActive = p.createContext(false);
+const quotaReact = n("PsLZ"), quotaLimits = n("F9Qp");
+const CodexUsageActive = quotaReact.createContext(false);
 const codexPortal = n("vuOj").createPortal;
 
 function codexQuotaRows(status) {
@@ -8,10 +9,10 @@ function codexQuotaRows(status) {
   const buckets = [limits.primary_window, limits.secondary_window];
   const rows = [];
   for (const [minutes, label] of [[300, '5h'], [10080, '7d']]) {
-    const bucket = buckets.find(b => dD.D(b?.limit_window_seconds / 60, minutes));
+    const bucket = buckets.find(b => quotaLimits.D(b?.limit_window_seconds / 60, minutes));
     if (!Number.isFinite(bucket?.used_percent)) continue;
-    const remaining = Math.round(dD.r(bucket.used_percent));
-    const date = bucket.reset_at > 0 ? dD.t(bucket.reset_at) : null;
+    const remaining = Math.round(quotaLimits.r(bucket.used_percent));
+    const date = bucket.reset_at > 0 ? quotaLimits.t(bucket.reset_at) : null;
     const pad = value => String(value).padStart(2, '0');
     let reset = '—';
     if (Number.isFinite(date?.getTime())) {
@@ -71,7 +72,7 @@ function codexQuotaLayers([primary, week]) {
 
 function codexQuotaRing(rows, path) {
   return codexQuotaLayers(rows).map(({label, remaining, width, opacity}) =>
-    p.createElement('path', {key:label ?? 'track', 'data-window':label,
+    quotaReact.createElement('path', {key:label ?? 'track', 'data-window':label,
       d:path, pathLength:100, strokeWidth:width, opacity:remaining > 0 ? opacity : 0,
       strokeDasharray:remaining + ' 100', strokeDashoffset:remaining - 100}));
 }
@@ -208,16 +209,16 @@ function startCodexBurn(canvas, track, remaining, effort) {
 }
 
 function CodexModelOrbit({width, height, rows, active, effort}) {
-  const el = p.createElement;
+  const el = quotaReact.createElement;
   const path = codexOrbit(width, height, rows.length > 1 ? 1.8 : .9);
   const ring = codexQuotaRing(rows, path);
-  const orbit = p.useRef(null);
-  const canvas = p.useRef(null);
+  const orbit = quotaReact.useRef(null);
+  const canvas = quotaReact.useRef(null);
   const {remaining} = rows[0];
-  p.useLayoutEffect(() => {
+  quotaReact.useLayoutEffect(() => {
     if (active) return startCodexBurn(canvas.current, orbit.current.lastElementChild, remaining, effort);
   }, [active, path, remaining, effort]);
-  return el(p.Fragment, null,
+  return el(quotaReact.Fragment, null,
     el('svg', {ref:orbit, 'data-codex-orbit':'', 'aria-hidden':true, focusable:false,
       fill:'none', stroke:'currentColor', strokeLinecap:'round',
       style:{color:codexOrbitColor(effort)}}, ring),
@@ -227,8 +228,8 @@ function CodexModelOrbit({width, height, rows, active, effort}) {
 // Keep native positioning and open/close timing. Leave the keyboard binding intact.
 function CodexQuotaTip({button, rows}) {
   const intl = n('Wm8S').w();
-  const [tip, setTip] = p.useState(null);
-  p.useLayoutEffect(() => {
+  const [tip, setTip] = quotaReact.useState(null);
+  quotaReact.useLayoutEffect(() => {
     const doc = button.ownerDocument;
     const win = doc.defaultView;
     let frame;
@@ -248,9 +249,9 @@ function CodexQuotaTip({button, rows}) {
     return () => { observer.disconnect(); win.cancelAnimationFrame(frame); };
   }, [button]);
   if (!tip) return null;
-  const el = p.createElement;
+  const el = quotaReact.createElement;
   const items = rows.map(row =>
-    el(p.Fragment, {key:row.label},
+    el(quotaReact.Fragment, {key:row.label},
       el('span', null, ideText(intl, row.label === '7d' ? 'oneWeek' : 'fiveHours')),
       el('span', {className:'quota-value'},
         codexUsagePaths.length > 0 && el('svg', {width:16, height:16, viewBox:'0 0 16 16',
@@ -262,12 +263,12 @@ function CodexQuotaTip({button, rows}) {
 }
 
 function CodexUsage() {
-  const rows = codexQuotaRows(q.y(tt.Q));
-  const active = p.useContext(CodexUsageActive);
-  const anchor = p.useRef(null);
-  const [target, setTarget] = p.useState(null);
+  const rows = codexQuotaRows(n("fo2r").y(n("gPv1").Q));
+  const active = quotaReact.useContext(CodexUsageActive);
+  const anchor = quotaReact.useRef(null);
+  const [target, setTarget] = quotaReact.useState(null);
   const visible = rows.length > 0;
-  p.useLayoutEffect(() => {
+  quotaReact.useLayoutEffect(() => {
     if (!visible) return;
     const host = anchor.current;
     const rim = host.ownerDocument.createElement('span');
@@ -310,7 +311,7 @@ function CodexUsage() {
     return () => { observer.disconnect(); selection.disconnect(); resize.disconnect(); rim.remove(); };
   }, [visible]);
   if (!visible) return null;
-  const el = p.createElement;
+  const el = quotaReact.createElement;
   return el('span', {ref:anchor, hidden:true},
     el('style', null, codexUsageStyle),
     target && el(CodexQuotaTip, {button:target.button, rows}),

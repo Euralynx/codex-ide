@@ -2,7 +2,7 @@
   "name": "codex-explorer-menu",
   "displayName": "Codex IDE",
   "description": "Explorer actions and automatic Codex UI tweaks for VS Code on Windows.",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "publisher": "local-tools",
   "engines": {
     "vscode": ">=0.0.0"

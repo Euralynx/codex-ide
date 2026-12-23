@@ -5,7 +5,7 @@ function historyConfirmLabel(intl, confirmation) {
 
 function QuickDeleteButton({target, onRequest}) {
     const deletion = n("WoQ8");
-    const scope = u.g(x.u);
+    const scope = u.g(n("OWtl").u);
     const enabled = u._(deletion.x, target);
     const intl = p.w();
     if (!enabled) return null;
@@ -23,9 +23,9 @@ function QuickDeleteButton({target, onRequest}) {
             deletion.i(scope, threads, value);
         }
         try {
-            if (!n.m?.NQJQ) await n.e(HISTORY_DELETE_CHUNK);
+            if (!n.m?.[HISTORY_DELETE_MODULE]) await n.e(HISTORY_DELETE_CHUNK);
             if (!scope.get(deletion.x, target)) return;
-            await n("NQJQ").deleteConfirmed(scope, {
+            await n(HISTORY_DELETE_MODULE).deleteConfirmed(scope, {
                 threads, setPending,
                 // Optimistic removal can remount the row. Retry must ask again.
                 onRetry:() => document.querySelector('[data-codex-quick-delete="' + target.threadId + '"]')?.click()
@@ -38,10 +38,12 @@ function QuickDeleteButton({target, onRequest}) {
         }
     }
     return (0,r.jsx)(l.$, {
-        type:"button", size:"3xs", uniform:true, color:"danger", variant:L.v,
+        type:"button", size:"3xs", uniform:true, color:"danger", variant:n("ILBz").v,
         "aria-label":label, "data-codex-quick-delete":target.threadId,
-        onPointerDown:eu, onKeyDown:es, onClick:request,
-        children:(0,r.jsx)(m.r5, {"aria-hidden":true})
+        onPointerDown:event=>event.stopPropagation(),
+        onKeyDown:event=>{ if (event.key==="Enter" || event.key===" ") event.stopPropagation(); },
+        onClick:request,
+        children:(0,r.jsx)(n("bf6R").r5, {"aria-hidden":true})
     });
 }
 function quickDeleteTarget(hostId, threadId, status) {
@@ -49,6 +51,18 @@ function quickDeleteTarget(hostId, threadId, status) {
         !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(threadId) ||
         !["idle","error","stopped"].includes(status)) return null;
     return {hostId,threadId};
+}
+
+function historyRail(props, rail, primary, canArchive, confirmation, request, menuState) {
+    const target = quickDeleteTarget(props.hostId, props.quickDeleteId, props.statusState?.type);
+    if (confirmation?.target && (!canArchive || primary != null ||
+        confirmation.target.threadId !== target?.threadId)) request(false);
+    if (primary != null || (!props.historyMenu && !(target && rail))) return [rail, 0];
+    const menu = props.historyMenu && d.createElement(props.historyMenu, {historyMenuState:menuState});
+    const quickDelete = target && rail && {target, onRequest:request};
+    const actions = rail ? d.cloneElement(rail, {quickDelete, historyMenu:menu}) :
+        historyActions(d.createElement("div", {className:X}), null, menu);
+    return [actions, Number(!!quickDelete) + Number(!!menu)];
 }
 
 function historyActions(rail, quickDelete, menu) {

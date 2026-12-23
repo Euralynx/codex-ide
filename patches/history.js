@@ -121,7 +121,7 @@ function CodexHistoryRow({chat, ...props}) {
     };
   }, [Menu]);
   return el(HistoryMenuContext.Provider, {value:{Menu, chat}},
-    el(n('QnqF').h, {...props, rowRef, historyMenu:CodexHistoryMenu}));
+    el(HISTORY_ROW, {...props, rowRef, historyMenu:CodexHistoryMenu}));
 }
 
 function CodexHistory() {

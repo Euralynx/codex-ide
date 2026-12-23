@@ -1,8 +1,8 @@
-;
-/* Codex IDE inline file references */
-{
+// Keep native composer bindings at the call site.
+function useCodexFiles(editor, cwd, events, fallback) {
+ const react=n("PsLZ");
  // The native handler and the webview bridge can receive the same file object.
- const handledFiles=(0,p.useRef)(new WeakSet()).current;
+ const handledFiles=react.useRef(new WeakSet()).current;
  function mentionAttrs({fsPath,startLine,endLine}){
   if(typeof fsPath!=="string"||
      !/^(?:[a-z]:[\\/]|\\\\)/i.test(fsPath))return false;
@@ -17,12 +17,12 @@
    label+=":"+startLine+(last===startLine?"":"-"+last);
    anchor="#L"+startLine+(last===startLine?"":"-L"+last);
   }
-  const base=typeof ia==="string"?ia.replaceAll("\\","/").replace(/\/+$/,"")+"/":"";
+  const base=typeof cwd==="string"?cwd.replaceAll("\\","/").replace(/\/+$/,"")+"/":"";
   const path=(base&&full.toLowerCase().startsWith(base.toLowerCase())?full.slice(base.length):full)+anchor;
   return {label,path,fsPath};
  }
  function insertCodexFiles(files){
-  const view=rv.view;
+  const view=editor.view;
   if(view.isDestroyed||!view.dom.isConnected||!view.editable)return false;
   const {state}=view,node=state.schema.nodes.atMention;
   if(!node)return false;
@@ -30,8 +30,8 @@
   if(!items.length)return false;
   const pos=state.selection.to;
   if(items.length===1){
-   if(typeof rv.insertMentionNodeInRange!=="function")return false;
-   rv.insertMentionNodeInRange(node,items[0],pos,pos,true,false,undefined,false);
+   if(typeof editor.insertMentionNodeInRange!=="function")return false;
+   editor.insertMentionNodeInRange(node,items[0],pos,pos,true,false,undefined,false);
   }else{
    // Commit one fragment so Codex only renders and saves the finished draft once.
    const content=[],space=state.schema.text(" ");
@@ -48,17 +48,17 @@
   }
   return true;
  }
- rt.o("add-context-file",rv.view.dom,event=>{
+ events.o("add-context-file",editor.view.dom,event=>{
   const file=event.file;
   if(handledFiles.has(file))return;
-  if(!file||!insertCodexFiles([file]))return e8(event);
+  if(!file||!insertCodexFiles([file]))return fallback(event);
   handledFiles.add(file);
-  rv.view.focus();
+  editor.view.focus();
  });
  // Build the button before ProseMirror mounts the native mention. Appending it
  // afterwards causes Codex to reparse and recreate multi-mention paragraphs.
- (0,p.useEffect)(()=>{
-  const view=rv.view,root=view.dom,doc=root.ownerDocument;
+ react.useEffect(()=>{
+  const view=editor.view,root=view.dom,doc=root.ownerDocument;
   const files="span[at-mention-fs-path][at-mention-label]";
   const selector="button[data-codex-remove-file]";
   const style=doc.createElement("style");
@@ -103,10 +103,11 @@
    const match=/#L(\d+)(?:-L(\d+))?$/.exec(mention.getAttribute("at-mention-path"));
    if(!match||!path||!mention.getAttribute("at-mention-label").endsWith(":"+match[1]+(match[2]?"-"+match[2]:"")))return;
    // Use the same editor bridge as ordinary file mentions, with a 1-based line.
-   if(typeof tv==="undefined"||!tv?.y?.openIn?.open||typeof uN==="undefined"||!uN?.P)return;
+   const openIn=n("GaA7").y?.openIn, run=n("q77y").P;
+   if(!openIn?.open||!run)return;
    event.preventDefault();
    event.stopPropagation();
-   void uN.P(tv.y.openIn.open({path,line:Number(match[1]),cwd:null})).catch(()=>{});
+   void run(openIn.open({path,line:Number(match[1]),cwd:null})).catch(()=>{});
   }
   function onButton(event){
    const button=event.target.closest?.(selector);
@@ -139,9 +140,9 @@
    }
    style.remove();
   };
- },[rv,rv.view.dom]);
- (0,p.useEffect)(()=>{
-  const view=rv.view,win=view.dom.ownerDocument.defaultView;
+ },[editor,editor.view.dom]);
+ react.useEffect(()=>{
+  const view=editor.view,win=view.dom.ownerDocument.defaultView;
   let highlight,timer,marked;
   function clearMark(){
    win.clearTimeout(timer);
@@ -192,5 +193,5 @@
   }
   win.addEventListener("message",handleCodexFile,true);
   return ()=>{clearMark();win.removeEventListener("message",handleCodexFile,true)};
- },[rv,rv.view.dom,ia]);
+ },[editor,editor.view.dom,cwd]);
 }

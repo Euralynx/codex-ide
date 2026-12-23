@@ -1,5 +1,5 @@
 const chatTimeReact=n("PsLZ"),chatTimeTooltip=n("i2sC").m;
-function c(props){
+function CODEX_SENT_TIME(props){
  if(props.weekdayFormat!=null)return (0,s.jsx)(originalSentTime,props);
  if(props.sentAtMs==null||!Number.isFinite(new Date(props.sentAtMs).getTime()))return null;
  return (0,s.jsx)(localChatTime,props);
@@ -26,7 +26,7 @@ function localChatTime({sentAtMs,nowMs,className}){
   content:(0,s.jsx)("span",{children:exact}),
   children:(0,s.jsx)("time",{
    "data-markdown-copy":"exclude","data-chat-relative-time":"",
-   className:a.A("text-xs text-tertiary whitespace-nowrap",className),
+   className:n("on57").A("text-xs text-tertiary whitespace-nowrap",className),
    dateTime:date.toISOString(),"aria-label":label+", "+exact,children:shortLabel
   })
  });
