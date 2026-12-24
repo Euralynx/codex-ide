@@ -123,7 +123,7 @@ const codexInlineDiff = (() => {
     const base = new Map();
     if (!review) return base;
     for (const {file} of reviewFiles(review)) {
-      const {path, root, created, deleted, conflict} = file;
+      const {path, root, created, deleted, deletedEol, conflict} = file;
       const hunks = pending({...file, proposals:undefined});
       let shift = 0;
       for (const h of hunks) {
@@ -135,7 +135,7 @@ const codexInlineDiff = (() => {
         }
         identify(h);
       }
-      base.set(fileKey(path), {path, root, created, deleted, conflict, hunks});
+      base.set(fileKey(path), {path, root, created, deleted, deletedEol, conflict, hunks});
     }
     return base;
   }
@@ -240,6 +240,10 @@ const codexInlineDiff = (() => {
   function combine(base, diff, root, previous) {
     const incoming = parse(diff, root);
     if (!incoming) return;
+    return mergeFiles(base, incoming, previous);
+  }
+
+  function mergeFiles(base, incoming, previous) {
     const result = new Map();
     for (const [key, file] of base) result.set(key, {...file, persisted:true});
     for (const [key, file] of incoming) {
@@ -1258,7 +1262,8 @@ const codexInlineDiff = (() => {
         block.offset || textFiles.files.get(resource)?.isDirty()) throw Error('File changed');
     if (file.deleted) {
       if (block.added || await fs.exists(resource)) throw Error('File already exists');
-      const text = block.removed.join('\n') + (block.oldNoEol ? '' : '\n');
+      const eol = file.deletedEol ?? '\n';
+      const text = block.removed.join(eol) + (block.oldNoEol ? '' : eol);
       const contents = await textFiles.getEncodedReadable(resource, text);
       return {newResource:resource, options:{overwrite:false, contents}};
     }
@@ -1503,6 +1508,8 @@ const codexInlineDiff = (() => {
     const directory = filePath(turnCwd);
     if (turnId && (directory || turnId !== info.turnId)) Object.assign(info, {turnId, turnCwd:directory});
     roots.set(threadId, info);
+    const session = shellTurns.get(threadId);
+    if (session && !session.ending) beginShell(session);
     const previous = reviews.get(threadId);
     if (!previous?.diff || previous.completed) return;
     const root = reviewRoot(threadId, previous.turnId);
@@ -1531,6 +1538,129 @@ const codexInlineDiff = (() => {
     }
   }
 
+  // Keep shell state separate until turn completion. Native notifications are
+  // cumulative and may arrive after the command that changed the same file.
+  const shellTurns = new Map();
+  function shellFile({path, before, after}, root) {
+    const split = text => !text ? [] : contentLines(text.replaceAll('\r\n', '\n').split('\n'));
+    if (before?.startsWith('\uFEFF') || after?.startsWith('\uFEFF')) {
+      if (!before?.startsWith('\uFEFF') || !after?.startsWith('\uFEFF')) return;
+      before = before.slice(1);
+      after = after.slice(1);
+    }
+    const a = split(before), b = split(after);
+    if (a.length + b.length > 30000) return;
+    // Mark an unterminated final line for Monaco, including newline-only edits.
+    const tokens = (lines, text) => !lines.length || text.endsWith('\n') ? lines :
+      [...lines.slice(0, -1), lines.at(-1) + '\0'];
+    const edits = lineChanges(tokens(a, before), tokens(b, after));
+    if (!edits?.length || edits.length > 1000) return;
+    const hunks = [];
+    let shift = 0;
+    for (const {start, end, length} of edits) {
+      const pos = start + shift, finish = pos + length;
+      // Keep nearby context to validate Undo, without retaining the entire file.
+      const from = Math.max(0, pos - 3), to = Math.min(b.length, finish + 3);
+      let h = hunks.at(-1);
+      if (!h || from > h.start - 1 + h.expected.length) {
+        h = {start:from + 1, expected:[], blocks:[]};
+        hunks.push(h);
+      }
+      h.expected.push(...b.slice(h.start - 1 + h.expected.length, to));
+      h.blocks.push({original:start + 1, offset:pos - h.start + 1, added:length,
+        removed:a.slice(start, end),
+        oldNoEol:end > start && end === a.length && !before.endsWith('\n'),
+        newNoEol:length > 0 && finish === b.length && !after.endsWith('\n')});
+      shift += length - (end - start);
+    }
+    for (const h of hunks) identify(h);
+    return {path, root, created:before === null, deleted:after === null, hunks,
+      deletedEol:after === null && before?.includes('\r\n') ? '\r\n' : undefined, decisions:new Map()};
+  }
+
+  async function finishShell(state) {
+    const {threadId, turnId, root} = state;
+    try {
+      const rows = await state.send('end');
+      if (!rows?.length || shellTurns.get(threadId) !== state || state.invalid) return;
+      let started = Date.now();
+      const incoming = new Map();
+      const prefix = fileKey(root).replace(/\/$/, '') + '/';
+      for (const row of rows) {
+        if (Date.now() - started > 16) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          if (shellTurns.get(threadId) !== state) return;
+          started = Date.now();
+        }
+        const path = filePath(row.path), key = fileKey(path);
+        if (!key?.startsWith(prefix) || path.split('/').includes('..') || state.native.has(key) ||
+            textFiles.files.get(uri.constructor.file(path))?.isDirty()) continue;
+        const file = shellFile({...row, path}, root);
+        if (file) incoming.set(key, file);
+      }
+      if (!incoming.size) return;
+      const current = restore(threadId);
+      if (current?.busy || current?.applying || (current?.diff && !current.completed)) return;
+      const base = outstanding(current);
+      // Preserve editor state and decisions for files this command never touched.
+      const files = new Map(current?.files);
+      for (const [key, file] of mergeFiles(base, incoming)) if (incoming.has(key)) files.set(key, file);
+      const review = cache(threadId, {turnId, root, files, completed:true});
+      save(threadId, review);
+      if (!views.size || activeThread === threadId) activate(threadId);
+      else publish(threadId);
+    } finally {
+      if (shellTurns.get(threadId) === state) shellTurns.delete(threadId);
+    }
+  }
+
+  function beginShell(state, cwd) {
+    if (state.root) return;
+    state.root = filePath(cwd) ?? reviewRoot(state.threadId, state.turnId);
+    if (state.root) void state.send('begin', state.root);
+  }
+
+  function shellEvent(method, params, services) {
+    const threadId = params?.threadId, turnId = params?.turnId ?? params?.turn?.id;
+    if (!threadId) return;
+    let state = shellTurns.get(threadId);
+    if (method === 'thread/deleted' || method === 'turn/started') {
+      if (state && turnId === state.turnId && method === 'turn/started') return;
+      if (state) {
+        shellTurns.delete(threadId);
+        void state.send('cancel');
+      }
+      if (!turnId || method === 'thread/deleted') return;
+      const {commands} = services();
+      state = {threadId, turnId, native:new Set(), active:new Set(), send:async (op, arg, timestamp) => {
+        try { return await commands.executeCommand('_codexIDE.shellReview', op, turnId, arg, timestamp); }
+        catch { /* Extension disabled or reloading. Native review stays active. */ }
+      }};
+      shellTurns.set(threadId, state);
+    }
+    if (!state || state.turnId !== turnId || state.ending) return;
+    beginShell(state, params.turn?.cwd);
+    if (method === 'turn/completed') {
+      state.ending = true;
+      void finishShell(state).catch(error => console.warn('Codex IDE shell review', error));
+    } else if (method === 'item/started' || method === 'item/completed') {
+      const item = params.item;
+      if (item?.type === 'fileChange') {
+        for (const change of item.changes ?? []) {
+          state.native.add(fileKey(change.path, state.root));
+          if (change.kind?.move_path) state.native.add(fileKey(change.kind.move_path, state.root));
+        }
+      }
+      if (item?.type !== 'commandExecution' || !item.id || !state.root) return;
+      if (method === 'item/started' && !state.active.has(item.id)) {
+        state.active.add(item.id);
+        void state.send('start', item.id, params.startedAtMs);
+      } else if (method === 'item/completed' && state.active.delete(item.id)) {
+        void state.send('stop', item.id, params.completedAtMs);
+      }
+    }
+  }
+
   function observe(view, message, services) {
     try {
       if (!isCodex(view)) return;
@@ -1547,6 +1677,12 @@ const codexInlineDiff = (() => {
           if (restored && (!views.size || activeThread === thread.id)) activate(thread.id);
         }
         rememberRoot(thread.id, thread.cwd);
+      }
+      if (type === 'mcp-notification' && (method === 'turn/started' || method === 'turn/completed' ||
+          method === 'thread/deleted' ||
+          method === 'item/started' || method === 'item/completed')) {
+        try { shellEvent(method, params, services); }
+        catch (error) { console.warn('Codex IDE shell review', error); }
       }
       if (method === 'thread/deleted') {
         roots.delete(params?.threadId);
@@ -1579,11 +1715,18 @@ const codexInlineDiff = (() => {
         const {turnId, diff} = params;
         const sameTurn = previous && previous.turnId === turnId;
         // Bound the amount of work on the renderer thread for generated files.
+        const session = shellTurns.get(threadId);
+        if (diff.length > 2_000_000 && session) session.invalid = true;
         if (diff.length > 2_000_000 || !diff.trim() || (sameTurn && (previous.completed ||
             (previous.diff === diff && previous.root === root)))) return;
         const base = sameTurn ? previous.base : outstanding(previous);
-        const files = combine(base, diff, root, sameTurn ? previous.files : undefined);
-        if (!files) return;
+        const incoming = parse(diff, root);
+        if (session?.turnId === turnId) {
+          if (!incoming) session.invalid = true;
+          else for (const key of incoming.keys()) session.native.add(key);
+        }
+        if (!incoming) return;
+        const files = mergeFiles(base, incoming, sameTurn ? previous.files : undefined);
         review = {turnId, root, diff, base, files};
       } else {
         review = {root, files:restoredFiles(thread, root)};

@@ -2,7 +2,7 @@
   "name": "codex-explorer-menu",
   "displayName": "Codex IDE",
   "description": "Explorer actions and automatic Codex UI tweaks for VS Code on Windows.",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "publisher": "local-tools",
   "engines": {
     "vscode": ">=0.0.0"
@@ -85,6 +85,7 @@
     "onCommand:codexExplorerMenu.addSelectionToChat"
   ],
   "scripts": {
-    "package": "python package.py"
+    "package": "python package.py",
+    "test": "node --test tests/shell-review.test.js"
   }
 }

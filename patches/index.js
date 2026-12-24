@@ -93,14 +93,14 @@ function workbench(text) {
 
   // Observe host-to-webview notifications before delivery, including background tabs.
   // Resolve the service identifiers from this build instead of hard-coding minified names.
-  const bindings = [...text.matchAll(/(?:\bvar |,)([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService|hostService|notificationService|storageService)"\)/g)];
+  const bindings = [...text.matchAll(/(?:\bvar |,)([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService|hostService|notificationService|storageService|commandService)"\)/g)];
   const service = name => {
     const matches = bindings.filter(m => m[2] === name);
     if (matches.length !== 1) throw Error('Cannot identify ' + name);
     return matches[0][1];
   };
   const reviewServices = ['codeEditorService', 'contextService', 'textFileService', 'storageService']
-    .map(name => name + ':s.get(' + service(name) + ')').join(',') + ',fs:s.get(' + service('fileService') + ')';
+    .map(name => name + ':s.get(' + service(name) + ')').join(',') + ',commands:s.get(' + service('commandService') + '),fs:s.get(' + service('fileService') + ')';
   text = replaceOnce(text, message, message + 'if(codexToolbarMessage(this,f,' +
     '()=>this._instantiationService.invokeFunction(s=>({host:s.get(' + service('hostService') +
     '),workspace:s.get(' + service('contextService') + '),fs:s.get(' + service('fileService') +

@@ -8,13 +8,17 @@ F**k Agent Window.
 
 ## Features
 
-Version 0.5.7
+Version 0.5.8
 
 ### Inline diff review
 
 Codex changes appear directly in the source file. Green marks additions and red marks deletions. Deleted lines follow the editor’s word wrap setting. The red and green marks on the scrollbar disappear as you review each change.
 
 You can undo or keep individual changes, or use **Undo All** and **Keep All** at the top of the file. The summary bar above the chat input expands upward and lets you review one file or all remaining changes at once.
+
+At the end of a turn, the summary also shows eligible text files changed by local Codex shell commands such as Python and PowerShell scripts. The extension compares snapshots of the chat directory inside the trusted workspace. It uses Git for clean files and keeps pre-existing edits in memory. Small folders without Git use an in-memory snapshot.
+
+Tracking uses command times and file events, so another process writing during a command can be included. Check the diff before undoing changes. Native patches take priority for the same path. Files edited in VS Code, overlapping agent commands, changes outside the chat directory and some ignored paths are skipped. Each snapshot covers up to 400 candidate files and 8 MB of UTF-8 text, with a 1 MB limit per file.
 
 ![Expand the file summary, keep one change, undo another, then keep all remaining changes](docs/inline-diff.gif)
 
@@ -60,13 +64,17 @@ If you don’t feel like lifting a finger, just send your AI assistant the link 
 
 ## 功能
 
-Version：0.5.7
+Version 0.5.8
 
 ### 行内 Diff 审阅
 
 Codex 的改动直接显示在源文件中，新增行标绿，删除行标红。删除行跟随编辑器的自动换行设置。滚动条上的红绿标记会在审阅后消失。
 
 每个修改块可单独撤销或保留，文件顶部提供「全部撤销」和「全部保留」。紧贴输入框的汇总栏向上展开，可按文件或一次性保留、撤销所有待审阅的改动。
+
+本地 Codex 通过 Python、PowerShell 等命令修改文本文件后，符合条件的改动会在本轮结束时加入汇总栏。插件对比受信任工作区内当前会话目录的前后快照。Git 仓库中，未改动文件的原文来自 Git，已有改动会在内存里保留。小型非 Git 目录直接使用内存快照。
+
+插件根据命令时间和文件事件判断归属，其他进程在命令执行期间写入的内容也可能被收录，撤销前请核对差异。同一文件优先显示原生补丁。编辑器手动改动、会话目录外的文件、部分忽略路径和多个会话同时执行命令时归属不明的改动会跳过。每份快照最多处理 400 个候选文件和 8 MB 的 UTF-8 文本，单文件上限为 1 MB。
 
 ![展开文件汇总，保留一处修改，撤销另一处，再全部保留剩余改动](docs/inline-diff.gif)
 

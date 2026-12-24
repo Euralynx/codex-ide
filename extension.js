@@ -42,6 +42,7 @@ function activate(context) {
   });
 
   if (process.platform !== 'win32' || vscode.env.remoteName || !vscode.workspace.isTrusted) return;
+  require('./lib/shell-review').registerShellReview(vscode, context);
   const backupDir = path.join(context.globalStorageUri.fsPath, 'originals');
   let patchedPath;
   function sync(enabled) {
