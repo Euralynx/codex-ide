@@ -8,7 +8,7 @@ F**k Agent Window.
 
 ## Features
 
-Version 0.5.8
+Version 0.5.9
 
 ### Inline diff review
 
@@ -64,7 +64,7 @@ If you don’t feel like lifting a finger, just send your AI assistant the link 
 
 ## 功能
 
-Version 0.5.8
+Version 0.5.9
 
 ### 行内 Diff 审阅
 

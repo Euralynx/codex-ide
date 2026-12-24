@@ -111,6 +111,38 @@ test('host skips commands from overlapping sessions and changes from editor save
   assert.deepEqual(rows.map(r => path.basename(r.path)), ['fast.md']);
 });
 
+test('delayed command notifications retain early watcher events but exclude unrelated writes', async t => {
+  const {root, write, file} = fixture(t);
+  let call, changed, save;
+  const noop = () => {};
+  const workspace = {isTrusted:true, textDocuments:[], getWorkspaceFolder:() => ({uri:{scheme:'file'}}),
+    createFileSystemWatcher:() => ({onDidCreate:fn => {changed=fn;}, onDidDelete:noop, onDidChange:noop}),
+    onDidChangeTextDocument:noop, onWillSaveTextDocument:fn => {save=fn;},
+    onWillDeleteFiles:noop, onWillRenameFiles:noop};
+  const context = {subscriptions:[]};
+  registerShellReview({workspace, commands:{registerCommand:(_,fn) => {call=fn;}}, Uri:{file:name=>name}}, context);
+  t.after(() => context.subscriptions.forEach(d => d?.dispose?.()));
+  const uri = name => ({scheme:'file', fsPath:file(name)});
+  assert.equal(await call('begin','turn',root), true);
+  const start = Date.now();
+  let now = start - 1000;
+  t.mock.method(Date, 'now', () => now);
+  write('external.md','external');
+  changed(uri('external.md'));
+  now = start + 10;
+  for (const name of ['fast.md','editor.md','external.md']) {
+    write(name,'new');
+    fs.utimesSync(file(name), now / 1000, now / 1000);
+    changed(uri(name));
+  }
+  save({document:{uri:uri('editor.md')}});
+  now = start + 450;
+  await call('start','turn','cmd',start);
+  await call('stop','turn','cmd',start + 20);
+  const rows = await call('end','turn');
+  assert.deepEqual(rows.map(r => path.basename(r.path)), ['fast.md']);
+});
+
 function renderer(rows, ranges, root='C:\\repo', executeCommand) {
   const source = fs.readFileSync(path.join(__dirname,'../patches/vscode-diff.js'), 'utf8')
     .replace('return observe;', 'return {observe, reviews, shellFile, inverseEdit, pending, reviewFiles, restore};');
