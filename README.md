@@ -8,13 +8,11 @@ F**k Agent Window.
 
 ## Features
 
-Version 0.5.6
+Version 0.5.7
 
 ### Inline diff review
 
 Codex changes appear directly in the source file. Green marks additions and red marks deletions. Deleted lines follow the editor’s word wrap setting. The red and green marks on the scrollbar disappear as you review each change.
-
-Pending changes stay with each chat across follow-up messages and VS Code restarts.
 
 You can undo or keep individual changes, or use **Undo All** and **Keep All** at the top of the file. The summary bar above the chat input expands upward and lets you review one file or all remaining changes at once.
 
@@ -42,9 +40,11 @@ The ring around the model name shows your remaining quota. Its tooltip shows the
 
 ![Chat tabs, the history panel with Archive and Delete, and the quota ring around the model name](docs/sidebar-layout.gif)
 
-### Fork and message timestamps
+### Fork, model details, and message timestamps
 
-**Fork** replaces the **…** button next to each reply so you can create a branch directly and skip that stupid submenu. Hover over a timestamp to see the exact date and time.
+**Fork** replaces the **…** button next to each reply so you can create a branch directly and skip that stupid submenu.
+
+Between **Fork** and the timestamp, each reply shows the model and reasoning effort it used, such as `6.3 Astra High`. Hover over a timestamp to see the exact date and time.
 
 ![Hovering over the Fork button, then over a message timestamp to see the exact time](docs/fork-time.gif)
 
@@ -60,13 +60,11 @@ If you don’t feel like lifting a finger, just send your AI assistant the link 
 
 ## 功能
 
-Version：0.5.6
+Version：0.5.7
 
 ### 行内 Diff 审阅
 
 Codex 的改动直接显示在源文件中，新增行标绿，删除行标红。删除行跟随编辑器的自动换行设置。滚动条上的红绿标记会在审阅后消失。
-
-待审阅的改动按聊天保存，发送后续消息或重启 VS Code 后仍会保留。
 
 每个修改块可单独撤销或保留，文件顶部提供「全部撤销」和「全部保留」。紧贴输入框的汇总栏向上展开，可按文件或一次性保留、撤销所有待审阅的改动。
 
@@ -93,9 +91,11 @@ Codex 侧栏顶部改为标签栏，每个打开的聊天占一个标签。聊�
 
 ![聊天标签页、历史面板中的归档和删除按钮，以及模型名周围的剩余额度指示](docs/sidebar-layout.gif)
 
-### Fork 和消息时间
+### Fork、模型信息和消息时间
 
-将回复旁的 **...**替换为**Fork**，直接创建分支而不是原先愚蠢的二级菜单。鼠标悬停时显示具体日期和时间。
+将回复旁的 **...** 替换为 **Fork**，直接创建分支而不是原先愚蠢的二级菜单。
+
+每条回复下方，**Fork** 和时间之间显示模型简称和推理等级，例如 `6.3 Astra High`。鼠标悬停在时间上可查看具体日期和时间。
 
 ![悬停查看 Fork 按钮和消息的具体时间](docs/fork-time.gif)
 

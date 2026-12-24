@@ -8,7 +8,7 @@ const codexInlineDiff = (() => {
   const storagePrefix = 'codexIDE.review.v1.';
   const reviews = new Map(), views = new Map();
   let files = new Map(), activeThread, revision = 0;
-  const tracked = new WeakSet();
+  const tracked = new WeakMap();
 
   function filePath(path, root) {
     if (typeof path !== 'string' || !path || path === '/dev/null') return;
@@ -258,8 +258,14 @@ const codexInlineDiff = (() => {
       }
       result.set(key, file);
     }
-    for (const [key, file] of result)
-      file.decisions = previous?.get(key)?.decisions ?? new Map();
+    for (const [key, file] of result) {
+      const prior = previous?.get(key);
+      // A cumulative notification for another file must not reset a locally
+      // edited review, including one the user has already reverted in full.
+      if (prior?.initial && JSON.stringify(prior.initial) === JSON.stringify(file.hunks))
+        result.set(key, prior);
+      else file.decisions = prior?.decisions ?? new Map();
+    }
     return result;
   }
 
@@ -405,18 +411,23 @@ const codexInlineDiff = (() => {
       console.warn('Codex IDE could not merge the external edit', error);
     } finally {
       file.syncing = undefined;
-      if (files.get(key) === file) refresh();
+      if (files.get(key) === file) {
+        if (!model.isDisposed()) bindModel(file, model);
+        refresh();
+      }
       else file.checked = undefined;
     }
   }
 
   function syncDirty(file, model) {
-    if (file.conflict || !file.hunks.length || file.checked === model.id) return;
+    if (file.conflict || !file.hunks.length) return;
+    if (file.checked === model.id) return bindModel(file, model);
     file.checked = model.id;
     file.proposals = undefined;
     const copy = textFiles?.files.get(model.uri);
     if (!copy?.isDirty() || model.isTooLargeForSyncing() ||
-        file.hunks.every(h => matches(model, h))) return;
+        file.hunks.every(h => matches(model, h))) return bindModel(file, model);
+    if (canRecover(file) && bindModel(file, model)) return;
     file.syncing = reconcile(file, copy, model);
   }
 
@@ -451,6 +462,162 @@ const codexInlineDiff = (() => {
     }
     if (found) return {...hunk, start:found, blocks:hunk.blocks.map(b =>
       ({...b, line:b.line + found - hunk.start}))};
+  }
+
+  // Ranges here are zero-based and half-open. An empty last model line is
+  // the preceding line's terminator, not an extra line in a unified diff.
+  function lineChanges(before, after) {
+    if (!before.length && !after.length) return [];
+    if (before.length === 1 && after.length === 1)
+      return before[0] === after[0] ? [] : [{start:0, end:1, length:1}];
+    if (!before.length || !after.length) return [{start:0, end:before.length, length:after.length}];
+    const result = CODEX_LINES_DIFF.getDefault().computeDiff(before, after,
+      {ignoreTrimWhitespace:false, computeMoves:false, maxComputationTimeMs:200});
+    if (result.hitTimeout) return;
+    return result.changes.map(({original, modified}) => ({
+      start:original.startLineNumber - 1, end:original.endLineNumberExclusive - 1,
+      length:modified.endLineNumberExclusive - modified.startLineNumber
+    }));
+  }
+
+  function contentLines(lines) {
+    return lines.at(-1) === '' ? lines.slice(0, -1) : lines;
+  }
+
+  // Use the editor's actual positions for typing, even among identical lines.
+  // Trim unchanged boundary lines (e.g. a whole-line deletion ending at column 1).
+  function editRanges(before, after, range) {
+    let start = range ? Math.min(range.startLineNumber - 1, before.length) : 0;
+    let end = range ? Math.min(range.endLineNumber, before.length) : before.length;
+    let next = end + after.length - before.length;
+    while (start < end && start < next && before[start] === after[start]) start++;
+    while (end > start && next > start && before[end-1] === after[next-1]) { end--; next--; }
+    if (end - start > 1 && next - start > 1) {
+      // A single paste or format edit can also contain unchanged lines.
+      return lineChanges(before.slice(start, end), after.slice(start, next))?.map(change =>
+        ({...change, start:start + change.start, end:start + change.end}));
+    }
+    return start === end && start === next ? [] : [{start, end, length:next - start}];
+  }
+
+  // Interleave manual edits with the pending ranges in the old buffer. An
+  // independent edit only moves subsequent ranges. For an overlap, reconstruct
+  // that region's pre-agent text and let Monaco split the remaining changes.
+  function rebase(hunks, previous, current, {event, ranges}) {
+    const before = contentLines(previous), after = contentLines(current);
+    if (event) ranges = event.changes.length === 1 ?
+      editRanges(before, after, event.changes[0].range) : lineChanges(before, after);
+    if (!ranges) return;
+    for (const h of hunks) for (const block of h.blocks) {
+      const start = block.line - 1;
+      ranges.push({start, end:start + block.added, block});
+    }
+    const groups = [];
+    for (const range of ranges.sort((a, b) => a.start - b.start || a.end - b.end)) {
+      let group = groups.at(-1);
+      // Inserting at a deletion's empty range can restore the removed lines.
+      const sameGap = group && group.start === group.end && range.start === group.start && range.start === range.end;
+      if (!group || (range.start >= group.end && !sameGap)) {
+        group = {start:range.start, end:range.end, delta:0, blocks:[]};
+        groups.push(group);
+      }
+      group.end = Math.max(group.end, range.end);
+      if (range.block) group.blocks.push(range.block);
+      else {
+        group.edited = true;
+        group.delta += range.length - (range.end - range.start);
+      }
+    }
+    let shift = 0, originalShift = 0;
+    const result = [];
+    for (const group of groups) {
+      const {start, end, blocks, delta} = group;
+      const at = start + shift;
+      shift += delta;
+      if (!blocks.length) continue;
+      const length = end - start + delta;
+      const original = [];
+      let pos = start;
+      for (const b of blocks) {
+        // A selection can delete both the agent's lines and neighboring
+        // user text. Don't turn the user's deletion into a new review.
+        if (length) original.push(...before.slice(pos, b.line - 1));
+        original.push(...b.removed);
+        pos = b.line - 1 + b.added;
+      }
+      if (length) original.push(...before.slice(pos, end));
+      const changes = group.edited ? lineChanges(original, after.slice(at, at + length)) :
+        [{start:0, end:original.length, length}];
+      if (!changes) return;
+      let offset = 0;
+      for (const change of changes) {
+        const index = at + change.start + offset, added = change.length;
+        const removed = original.slice(change.start, change.end);
+        let h = result.at(-1);
+        const from = Math.max(0, index - 3), to = index + added + 3;
+        if (!h || from > h.start - 1 + h.expected.length) {
+          h = {start:from + 1, expected:[], blocks:[]};
+          result.push(h);
+        }
+        h.expected.push(...after.slice(h.start - 1 + h.expected.length, to));
+        const oldNoEol = change.end === original.length && blocks.at(-1).oldNoEol;
+        const newNoEol = added && index + added === after.length && current.at(-1) !== '';
+        h.blocks.push({original:index + 1 + originalShift, offset:index + 1 - h.start,
+          added, removed, oldNoEol:oldNoEol || undefined, newNoEol:newNoEol || undefined});
+        originalShift += removed.length - added;
+        offset += added - removed.length;
+      }
+    }
+    for (const h of result) identify(h);
+    return result;
+  }
+
+  // A completed turn can still be in memory, without ever passing through
+  // restore(). Do not infer a manual revert while an agent write is in flight.
+  function canRecover(file, review = reviews.get(activeThread)) {
+    return file.persisted || (review?.completed && review.files.get(fileKey(file.path)) === file && !file.restored);
+  }
+
+  // On reload we have patch context, not a full saved copy of the user's
+  // document. Recover the previous ranges only between unique, ordered anchors.
+  function recoverHunks(file, model, lines) {
+    const index = lineIndex(model), previous = [], hunks = [], ranges = [];
+    let pos = 0;
+    for (const source of pending(file)) {
+      const exact = locate(model, source, index);
+      let from, to;
+      if (exact) {
+        from = exact.start - 1;
+        to = from + source.expected.length;
+      } else {
+        const last = source.blocks.at(-1);
+        const left = source.expected.slice(0, source.blocks[0].line - source.start);
+        const right = source.expected.slice(last.line - source.start + last.added);
+        const anchor = expected => expected.some(line => line.trim()) &&
+          locate(model, {start:0, expected, blocks:[]}, index)?.start;
+        const first = anchor(left), end = anchor(right);
+        if (!first || !end || first + left.length > end) return;
+        from = first - 1;
+        to = end - 1 + right.length;
+      }
+      if (from < pos) return;
+      previous.push(...lines.slice(pos, from));
+      const start = previous.length + 1;
+      // Compare only the bounded hunk. Repeated blank lines in another
+      // section of the file must not move a deletion across its anchors.
+      if (!exact) {
+        const changes = editRanges(source.expected, lines.slice(from, to));
+        if (!changes) return;
+        for (const change of changes) ranges.push({...change,
+          start:previous.length + change.start, end:previous.length + change.end});
+      }
+      hunks.push({...source, start, blocks:source.blocks.map(b =>
+        ({...b, line:b.line + start - source.start}))});
+      previous.push(...source.expected);
+      pos = to;
+    }
+    previous.push(...lines.slice(pos));
+    return rebase(hunks, previous, lines, {ranges});
   }
 
   // Keep the editor's font and tab stops when rendering the original text.
@@ -674,21 +841,50 @@ const codexInlineDiff = (() => {
     return {file, model, blocks, action, edits, version:model.getVersionId(), before:model.getAlternativeVersionId()};
   }
 
-  // A workspace edit can affect documents with no visible editor, including
-  // when VS Code undoes a group from a different tab.
-  function trackUndo(model) {
-    if (tracked.has(model)) return;
-    tracked.add(model);
+  function notifyEdit(threadId, review) {
+    review.revision = ++revision;
+    review.failed = false;
+    save(threadId, review);
+    if (activeThread === threadId) refresh();
+    else publish(threadId);
+  }
+
+  function updateHunks(file, hunks) {
+    file.initial ??= file.hunks;
+    file.hunks = hunks;
+    file.decisions = new Map();
+    // A manually edited creation is now a text review. Undo must never
+    // delete the file along with independent edits.
+    file.created = false;
+  }
+
+  function canTrack(model) {
+    return !model.isTooLargeForSyncing() && model.getLineCount() <= 50000 &&
+      model.getValueLength() <= 4_000_000;
+  }
+
+  // One listener per text model, including split editors and background tabs.
+  // Snapshots stay in memory and disappear with the model or cached review.
+  function watchModel(model) {
+    if (tracked.has(model)) return tracked.get(model);
+    const states = new WeakMap();
+    tracked.set(model, states);
     const key = fileKey(model.uri.fsPath);
     model.onDidChangeContent(event => {
-      if (!event.isUndoing && !event.isRedoing) return;
-      queueMicrotask(() => {
-        if (model.isDisposed()) return;
-        const version = model.getAlternativeVersionId();
-        for (const [threadId, review] of reviews) {
-          const file = review.files.get(key);
-          if (!file) continue;
-          let changed = false;
+      const version = model.getAlternativeVersionId();
+      // VS Code also emits content changes while loading a new disk version
+      // or merging an agent write. The incoming patch owns those changes.
+      const reload = event.isFlush || textFiles?.files.get(model.uri)?.ignoreDirtyOnModelContentChange;
+      for (const [threadId, review] of reviews) {
+        const file = review.files.get(key);
+        if (!file || file.syncing || review.applying) continue;
+        if (reload || !canTrack(model)) {
+          states.delete(file);
+          continue;
+        }
+        const state = states.get(file);
+        let changed = false;
+        if (event.isUndoing || event.isRedoing) {
           for (const decision of file.decisions.values()) {
             if (decision.modelId !== model.id) continue;
             if (event.isUndoing && decision.before === version) decision.action = undefined;
@@ -696,23 +892,62 @@ const codexInlineDiff = (() => {
             else continue;
             changed = true;
           }
-          if (changed) {
-            review.revision = ++revision;
-            save(threadId, review);
-            publish(threadId);
+          const snapshot = state?.history.get(version);
+          if (snapshot) {
+            Object.assign(file, snapshot);
+            changed = true;
           }
         }
-      });
+        if (!changed && state?.hunks.length) {
+          const lines = model.getLinesContent();
+          const hunks = rebase(state.hunks, state.lines, lines, {event});
+          if (!hunks) { states.delete(file); continue; }
+          updateHunks(file, hunks);
+          bindModel(file, model, lines);
+        } else if (changed) bindModel(file, model);
+        else continue;
+        notifyEdit(threadId, review);
+      }
     });
+    return states;
+  }
+
+  function bindModel(file, model, lines) {
+    if (file.conflict || file.deleted || file.proposals || file.syncing || !canTrack(model)) return;
+    const states = watchModel(model);
+    const state = states.get(file);
+    if (state?.version === model.getVersionId() && state.decisions === file.decisions) return true;
+    lines ??= model.getLinesContent();
+    let hunks = reviewHunks(file, model).map(entry => entry.hunk);
+    if (hunks.some(h => !h)) {
+      if (!canRecover(file)) return;
+      const recovered = recoverHunks(file, model, lines);
+      if (!recovered) return;
+      updateHunks(file, recovered);
+      hunks = pending(file);
+      const review = reviews.get(activeThread);
+      if (review?.files.get(fileKey(file.path)) === file && !review.busy) notifyEdit(activeThread, review);
+    }
+    // Monaco can group many keystrokes into a single Undo. Retain recent
+    // patch states, including an empty one, but never a history of full buffers.
+    const history = state?.history ?? new Map();
+    history.set(model.getAlternativeVersionId(), {hunks:file.hunks, decisions:file.decisions, created:file.created});
+    if (history.size > 32) history.delete(history.keys().next().value);
+    states.set(file, {lines, hunks, history, version:model.getVersionId(), decisions:file.decisions});
+    return true;
   }
 
   function recordDecision({file, model, action, blocks, edits, before}) {
     const decision = {action};
     if (edits.length) {
-      trackUndo(model);
+      watchModel(model);
       Object.assign(decision, {before, after:model.getAlternativeVersionId(), modelId:model.id, redo:action});
     }
     for (const b of blocks) file.decisions.set(b.key, {...decision});
+    if (model) {
+      if (!edits.length) tracked.get(model)?.delete(file);
+      bindModel(file, model);
+    }
   }
 
   function attach(editor) {
@@ -774,7 +1009,12 @@ const codexInlineDiff = (() => {
           if (!plan) return;
           if (plan.edits.length) {
             editor.pushUndoStop();
-            if (!editor.executeEdits('codex-ide.' + action, plan.edits)) return;
+            review.applying = true;
+            try {
+              if (!editor.executeEdits('codex-ide.' + action, plan.edits)) return;
+            } finally {
+              review.applying = false;
+            }
             editor.pushUndoStop();
           }
           recordDecision(plan);
@@ -951,8 +1191,28 @@ const codexInlineDiff = (() => {
     }
   }
 
-  function dismissPlan(file, action) {
-    return {file, action, edits:[], blocks:pending(file).flatMap(h => h.blocks)};
+  function dismissPlan(file, action, model) {
+    return {file, action, model, version:model?.getVersionId(), edits:[], blocks:pending(file).flatMap(h => h.blocks)};
+  }
+
+  // Refresh a restored summary even if its file hasn't been opened yet.
+  // An open text model always wins over disk, including an unsaved buffer.
+  async function recoverClosed(review, file) {
+    if (!review.uri || !canRecover(file, review) || file.diskChecked || file.conflict || file.deleted) return;
+    const resource = review.uri.constructor.file(file.path);
+    if (textFiles.files.get(resource)?.textEditorModel) return;
+    try {
+      const stat = await fileService.stat(resource);
+      if (!stat.isFile || stat.size > 4_000_000) return;
+      const {value} = await textFiles.read(resource, {acceptTextOnly:true});
+      const lines = value.split(/\r\n|\r|\n/);
+      if (lines.length > 50000 || textFiles.files.get(resource)?.textEditorModel) return;
+      const model = {getLineCount:() => lines.length, getLineContent:i => lines[i-1],
+        getValueLength:() => value.length};
+      if (!pending(file).every(h => matches(model, h))) return recoverHunks(file, model, lines);
+    } catch {
+      // Leave inaccessible files pending until a text model is available.
+    }
   }
 
   // Wait for atomic saves and file moves to settle before checking the disk.
@@ -965,20 +1225,26 @@ const codexInlineDiff = (() => {
       const current = () => timer === pruneTimer && activeThread === threadId && reviews.get(threadId) === review &&
         review.revision === version && !review.busy;
       if (!current()) return;
-      const stale = [];
+      const updates = [];
       for (const {file} of reviewFiles(review)) {
-        if (await missingFile(review, file)) stale.push(file);
+        const missing = await missingFile(review, file);
         if (!current()) return;
+        const recovered = !missing && await recoverClosed(review, file);
+        if (!current()) return;
+        if (missing || recovered) updates.push({file, missing, recovered});
+        else if (canRecover(file, review)) file.diskChecked = true;
       }
-      if (!stale.length) return;
-      for (const file of stale) {
+      if (!updates.length) return;
+      for (const {file, missing, recovered} of updates) {
         const resource = review.uri.constructor.file(file.path);
-        if (!textFiles.files.get(resource)?.isDirty()) recordDecision(dismissPlan(file, 'keep'));
+        const copy = textFiles.files.get(resource);
+        if (missing && !copy?.isDirty()) recordDecision(dismissPlan(file, 'keep'));
+        else if (recovered && !copy?.textEditorModel) {
+          updateHunks(file, recovered);
+          file.diskChecked = true;
+        }
       }
-      review.revision = ++revision;
-      review.failed = false;
-      save(threadId, review);
-      refresh();
+      notifyEdit(threadId, review);
     }, 350);
   }
 
@@ -1020,9 +1286,11 @@ const codexInlineDiff = (() => {
         if (!current()) return;
         const resource = review.uri?.constructor.file(file.path);
         if (!resource) throw Error('No local file URI');
-        // Keep All may run before the file watcher or the startup check.
-        if (action === 'keep' && await missingFile(review, file)) {
-          plans.push(dismissPlan(file, action));
+        // Keeping an applied edit only accepts the current text. A stale
+        // context must not block it. Dirty buffers may still need a proposal.
+        const copy = textFiles.files.get(resource);
+        if (action === 'keep' && !file.syncing && !file.proposals && !copy?.isDirty()) {
+          plans.push(dismissPlan(file, action, copy?.textEditorModel));
           continue;
         }
         // Conflicting contexts cannot be safely undone. Keep only dismisses
@@ -1047,7 +1315,12 @@ const codexInlineDiff = (() => {
         if (!current()) return;
         syncDirty(file, model);
         if (file.syncing) await file.syncing;
+        if (action === 'keep' && !file.proposals && !file.preview) {
+          plans.push(dismissPlan(file, action, model));
+          continue;
+        }
         const hunks = reviewHunks(file, model).map(entry => entry.hunk);
+        if (!hunks.length) continue; // The buffer already restored the last block.
         const plan = planDecision(file, model, hunks, action, ref.object.isReadonly());
         if (!plan) throw Error('Unmatched change');
         plans.push(plan);
@@ -1067,6 +1340,7 @@ const codexInlineDiff = (() => {
       for (const {oldResource, newResource, options} of operations) edits.push({oldResource, newResource, options});
       if (edits.length) {
         const label = labels[action + 'All'][language(view.element.ownerDocument)];
+        review.applying = true;
         const result = await bulk.apply(edits, {label:'Codex · ' + label, code:'codex-ide.' + action});
         if (!result.isApplied) throw Error('Workspace edit failed');
       }
@@ -1076,6 +1350,7 @@ const codexInlineDiff = (() => {
       review.failed = true;
       console.warn('Codex IDE review', error);
     } finally {
+      review.applying = false;
       for (const ref of references) ref.dispose();
       review.busy = false;
       review.revision = ++revision;
@@ -1126,8 +1401,12 @@ const codexInlineDiff = (() => {
         state.diff = review.diff;
         state.base = [...review.base.values()];
         state.actions = [];
-        for (const file of review.files.values()) for (const h of file.hunks)
-          for (const b of h.blocks) state.actions.push(file.decisions.get(b.key)?.action);
+        state.edited = [];
+        for (const [key, file] of review.files) {
+          if (file.initial) state.edited.push([key, file.hunks]);
+          for (const h of file.hunks) for (const b of h.blocks)
+            state.actions.push(file.decisions.get(b.key)?.action);
+        }
       } else {
         // An empty snapshot is intentional. Don't resurrect an already
         // reviewed change from the chat history on the next hot exit.
@@ -1145,13 +1424,17 @@ const codexInlineDiff = (() => {
     try {
       const data = storage?.get(storagePrefix + threadId, 0);
       if (!data) return;
-      const {root, turnId, diff, base:entries, actions} = JSON.parse(data);
+      const {root, turnId, diff, base:entries, actions, edited} = JSON.parse(data);
       const base = new Map();
       for (const file of entries) {
         for (const h of file.hunks) identify(h);
         base.set(fileKey(file.path), file);
       }
       const files = combine(base, diff ?? '', root);
+      for (const [key, hunks] of edited ?? []) {
+        for (const h of hunks) identify(h);
+        if (files.has(key)) updateHunks(files.get(key), hunks);
+      }
       let i = 0;
       for (const file of files.values()) {
         file.persisted = true;
@@ -1242,6 +1525,10 @@ const codexInlineDiff = (() => {
     review.diff = undefined;
     review.base = undefined;
     save(threadId, review);
+    if (threadId === activeThread) {
+      schedulePrune();
+      refresh();
+    }
   }
 
   function observe(view, message, services) {

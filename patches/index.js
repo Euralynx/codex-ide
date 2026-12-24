@@ -115,7 +115,9 @@ function workbench(text) {
   const observe = 'codexInlineDiff(this,' + send[1] + ',()=>this._instantiationService.invokeFunction(s=>({' +
     reviewServices + '})));';
   text = text.slice(0, offset) + observe + text.slice(offset);
-  const diff = replaceOnce(snippet('vscode-diff.js'), 'CODEX_DIFF_LABELS', localizedMessages('diff'));
+  const [, algorithms] = capture(text, /(?:\bvar |,)([\w$]+)=\{getLegacy:\(\)=>new [\w$]+,getDefault:\(\)=>new [\w$]+/g);
+  const diff = replaceOnce(replaceOnce(snippet('vscode-diff.js'), 'CODEX_DIFF_LABELS',
+    localizedMessages('diff')), 'CODEX_LINES_DIFF', algorithms);
   const title = replaceOnce(snippet('vscode-title.js'), 'CODEX_WORKSPACE_LABELS', localizedMessages('workspace'));
   return diff + '\n' + title + '\n' + snippet('selection-drop.js') + '\n' + text;
 }
@@ -295,6 +297,22 @@ const recipes = [
       const [controls] = capture(text, /children:\[(\w+),u,m\]\}\),g\[30\]=\1,g\[31\]=u,g\[32\]=m/g);
       return replaceOnce(text, controls, controls.replace(',u,m]',
         ',u?(0,o.jsx)(CodexFastMode,{}):null,v&&u?(0,o.jsx)(CodexUsage,{}):null,u,m]'));
+    }
+  },
+  {
+    hint:'43646',
+    find:'showAssistantMessageActionRow:',
+    marker:'data-codex-turn-model',
+    requires:['s=n("Kkz8")', 'assistantCopyText:', 'onAssistantFileLinkOpen:', 'onForkTurn:'],
+    edit(text) {
+      // Use the native trailing slot, after Fork and before the response time.
+      const [, item, turn] = capture(text, /item:([\w$]+),initialReplySnapshot:[^,]+,renderAnswerReply:([\w$]+)\?/g);
+      if (!text.includes('mcpTurn:' + turn + ',turn:')) throw Error('Cannot identify the response turn.');
+      const anchor = 'showAssistantMessageActionRow:';
+      const [component] = capture(text, /function [\w$]+\(e\)\{var [\w$,]+;let [\w$,]+=\(0,r\.c\)\(\d+\),\{continuationHistory:/g);
+      text = replaceOnce(text, component, snippet('turn-model.js') + '\n' + component);
+      return replaceOnce(text, anchor, 'trailingAssistantMessageActions:' + item +
+        '.completed?codexTurnModelActions(' + turn + '):void 0,' + anchor);
     }
   },
   {
