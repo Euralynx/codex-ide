@@ -60,6 +60,7 @@ function historyRail(props, rail, primary, canArchive, confirmation, request, me
     if (working && confirmation && (props.historyMenu || target)) request(false);
     else if (confirmation?.target && (!canArchive || primary != null ||
         confirmation.target.threadId !== target?.threadId)) request(false);
+    if (props.historyMenu && confirmation) return [null, 0];
     if (primary != null || (!props.historyMenu && !(target && rail))) return [rail, 0];
     const menu = props.historyMenu && d.createElement(props.historyMenu, {historyMenuState:menuState});
     if (working && !menu) return [null, -Number(canArchive)];

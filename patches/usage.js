@@ -3,6 +3,20 @@ const quotaReact = n("PsLZ"), quotaLimits = n("F9Qp");
 const CodexUsageActive = quotaReact.createContext(false);
 const codexPortal = n("vuOj").createPortal;
 
+const codexFastModeStyle = `
+  [data-composer-navigation-target=reasoning]:not([data-daybreak-animation]) {
+    &[data-selected-reasoning-effort=ultra] {--ide-bolt-color:${codexOrbitColor('ultra')}}
+
+    svg[class*="ModelPickerTriggerInlineModeIcon-"][viewBox="0 0 24 24"]:not([data-daybreak-indicator]) {
+      color:var(--ide-bolt-color, light-dark(#0876d4, #60b5ff));
+    }
+  }
+`;
+
+function CodexFastMode() {
+  return quotaReact.createElement('style', null, codexFastModeStyle);
+}
+
 function codexQuotaRows(status) {
   const limits = status?.rate_limit;
   if (!limits) return [];
@@ -40,7 +54,14 @@ const codexUsageStyle = `
   [data-codex-quota-tip] .quota-reset {text-align:right; opacity:.8}
   [data-codex-quota-tip] .quota-value svg {flex:none; opacity:.9}
   button:has(> [data-codex-rim]) {position:relative}
-  button > [data-codex-rim] {position:absolute; inset:0; pointer-events:none !important}
+  /* Resolve the footer's calc() to a length before passing it to overflow-clip-margin. */
+  @property --ide-spark-space {syntax:"<length>"; inherits:false; initial-value:0px}
+  button > [data-codex-rim] {
+    position:absolute; inset:0; pointer-events:none !important;
+    /* Keep the glow in the footer padding without extending the composer's scroll area. */
+    --ide-spark-space:var(--stacked-footer-bottom, var(--spacing-composer-footer-bottom, 0px));
+    overflow:clip; overflow-clip-margin:var(--ide-spark-space);
+  }
   [data-codex-rim] > [data-codex-orbit] {
     position:absolute; inset:0; width:100%; height:100%; max-width:none;
     pointer-events:none; overflow:visible;

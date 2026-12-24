@@ -8,11 +8,13 @@ F**k Agent Window.
 
 ## Features
 
-Version 0.5.5
+Version 0.5.6
 
 ### Inline diff review
 
-Codex changes appear directly in the source file. Green marks additions and red marks deletions. Long deleted lines wrap to fit the editor. The red and green marks on the scrollbar disappear as you review each change.
+Codex changes appear directly in the source file. Green marks additions and red marks deletions. Deleted lines follow the editor’s word wrap setting. The red and green marks on the scrollbar disappear as you review each change.
+
+Pending changes stay with each chat across follow-up messages and VS Code restarts.
 
 You can undo or keep individual changes, or use **Undo All** and **Keep All** at the top of the file. The summary bar above the chat input expands upward and lets you review one file or all remaining changes at once.
 
@@ -32,20 +34,13 @@ Drag files, folders, or code into the Codex input. Click **×** to remove a refe
 
 ### Sidebar layout improvements
 
-The Codex sidebar now has a tab bar at the top, with one tab for each open chat. Chat history has moved from a dropdown menu to a collapsible panel on the right.
+Each open chat has a tab at the top of the Codex sidebar. Chat history has moved from a dropdown menu to a collapsible panel on the right.
 
-![Open the chat history panel and start a chat in a new tab](docs/chat-history.gif)
+**Archive** and **Delete** appear side by side on the right of each chat entry. Both require confirmation. You can delete a chat without archiving it first.
 
-The new **Delete** button lets you delete a chat without archiving it first.
-**Archive** and **Delete** appear side by side on the right of each chat entry. Both actions require confirmation.
+The ring around the model name shows your remaining quota. Its tooltip shows the exact percentages and reset times.
 
-![Archive and Delete buttons on the right of a local chat entry](docs/quick-delete.gif)
-
-### Remaining quota indicator
-
-A bright line around the model name shows your remaining quota. Hover over the name to see the exact percentage and reset time.
-
-![Hover to see the remaining 5-hour and weekly quotas and their reset times. Switching from High to Ultra turns the blue sparks purple.](docs/usage.gif)
+![Chat tabs, the history panel with Archive and Delete, and the quota ring around the model name](docs/sidebar-layout.gif)
 
 ### Fork and message timestamps
 
@@ -65,15 +60,17 @@ If you don’t feel like lifting a finger, just send your AI assistant the link 
 
 ## 功能
 
-Version：0.5.5
+Version：0.5.6
 
 ### 行内 Diff 审阅
 
-Codex 的改动直接显示在源文件中，新增行标绿，删除行标红。删除的长行会随编辑器宽度自动换行。滚动条上的红绿标记会在审阅后消失。
+Codex 的改动直接显示在源文件中，新增行标绿，删除行标红。删除行跟随编辑器的自动换行设置。滚动条上的红绿标记会在审阅后消失。
+
+待审阅的改动按聊天保存，发送后续消息或重启 VS Code 后仍会保留。
 
 每个修改块可单独撤销或保留，文件顶部提供「全部撤销」和「全部保留」。紧贴输入框的汇总栏向上展开，可按文件或一次性保留、撤销所有待审阅的改动。
 
-![展开文件汇总，保留一处修改，撤销另一处，再全部保留剩余改动](docs/inline-diff-zh.gif)
+![展开文件汇总，保留一处修改，撤销另一处，再全部保留剩余改动](docs/inline-diff.gif)
 
 ### 快捷引用文件和代码
 
@@ -82,26 +79,19 @@ Codex 的改动直接显示在源文件中，新增行标绿，删除行标红�
 - 将文件夹添加到Codex Chat
 - 将所选内容添加到Codex Chat
 
-![同时拖入 extension.js 和 package.json，移除 package.json 后再通过右键菜单加回来](docs/drag-files-zh.gif)
+![同时拖入 extension.js 和 package.json，移除 package.json 后再通过右键菜单加回来](docs/drag-files.gif)
 
-![右键添加 extension.js 第 2–5 行，再将第 8–10 行拖进同一输入框](docs/add-selection-zh.gif)
+![右键添加 extension.js 第 2–5 行，再将第 8–10 行拖进同一输入框](docs/add-selection.gif)
 
 ### 页面结构优化
 
 Codex 侧栏顶部改为标签栏，每个打开的聊天占一个标签。聊天历史从下拉菜单改为可收起的右侧面板。
 
-![打开聊天历史侧栏，在新标签页中开始聊天](docs/chat-history.gif)
+归档和删除按钮并排显示在每条聊天记录右侧，两项操作都需要二次确认。删除聊天无需先归档。
 
-添加删除按钮以直接删除会话而不需要先归档。
-归档和删除按钮并排显示在聊天条目的右侧，点击后需要二次确认。
+模型名周围的高亮线表示剩余额度，悬浮提示显示具体百分比和重置时间。
 
-![本地聊天条目右侧的归档和删除按钮](docs/quick-delete.gif)
-
-### 剩余额度指示
-
-为模型名周围添加高亮线以表示剩余额度。鼠标悬停显示具体百分比和重置时间。
-
-![悬停查看 5 小时和每周剩余额度及重置时间，从 High 切到 Ultra 后，蓝色火星变为紫色](docs/usage.gif)
+![聊天标签页、历史面板中的归档和删除按钮，以及模型名周围的剩余额度指示](docs/sidebar-layout.gif)
 
 ### Fork 和消息时间
 

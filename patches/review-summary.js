@@ -47,7 +47,6 @@ const codexReviewCss = `
   .codex-ide-review-summary button:focus-visible {outline:1px solid var(--vscode-focusBorder)}
   .codex-ide-review-summary button[aria-expanded] {font-weight:500}
   .codex-ide-review-summary button[aria-expanded=true] svg {transform:rotate(180deg)}
-  .codex-ide-review-summary .review-files {max-height:min(120px,24vh); overflow:auto; overscroll-behavior:contain}
   .codex-ide-review-summary .review-files + .review-row {border-top:1px solid var(--vscode-panel-border,#8884)}
   .codex-ide-review-summary [role=status] {color:var(--vscode-errorForeground); padding:2px 5px}
   .codex-ide-review-summary .review-name, .codex-ide-review-summary .review-dir {
@@ -70,18 +69,22 @@ function CodexReviewSummary({threadId}) {
   const latest = read(turns.q, target)?.at(-1);
   const turn = read(turns.A, latest ?? null);
   const turnId = turn?.turnId, turnCwd = turn?.params?.cwd;
+  // A follow-up changes the turn, not the chat. Keep receiving summaries
+  // while Codex swaps the optimistic turn for the server's turn ID.
   d.useLayoutEffect(() => {
-    const subscribe = () => bridge.dispatchMessage('codex-ide-review', {threadId, cwd, turnId, turnCwd});
     const unsubscribe = bridge.subscribe('codex-ide-summary', msg => {
       if (msg.threadId === threadId) setReview(msg);
     });
-    window.addEventListener('focus', subscribe);
-    subscribe();
     return () => {
       unsubscribe();
-      window.removeEventListener('focus', subscribe);
       bridge.dispatchMessage('codex-ide-review', {threadId:threadId ?? '', detach:true});
     };
+  }, [threadId, bridge]);
+  d.useLayoutEffect(() => {
+    const update = () => bridge.dispatchMessage('codex-ide-review', {threadId, cwd, turnId, turnCwd});
+    window.addEventListener('focus', update);
+    update();
+    return () => window.removeEventListener('focus', update);
   }, [threadId, bridge, cwd, turnId, turnCwd]);
 
   if (!files.length) return null;

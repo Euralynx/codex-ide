@@ -1,12 +1,13 @@
-// A Codex turn update replaces its entire unified diff. Keep the source hunks
-// intact so each editor can derive the remaining blocks after a partial undo.
+// Each update replaces the current turn's diff. Earlier unresolved changes
+// belong to the chat and must survive both empty turns and new snapshots.
 const codexInlineDiff = (() => {
   const labels = CODEX_DIFF_LABELS;
   const roots = new Map();
   const editors = new Map();
-  let textFiles;
+  let textFiles, storage, uri, fileService, pruneTimer;
+  const storagePrefix = 'codexIDE.review.v1.';
   const reviews = new Map(), views = new Map();
-  let files = new Map(), subscribed = false, activeThread, revision = 0;
+  let files = new Map(), activeThread, revision = 0;
   const tracked = new WeakSet();
 
   function filePath(path, root) {
@@ -23,13 +24,21 @@ const codexInlineDiff = (() => {
     return filePath(path, root)?.toLowerCase();
   }
 
+  function identify({expected, blocks}) {
+    for (const b of blocks) {
+      // New line numbers can shift as Codex edits earlier lines in the same turn.
+      b.key = JSON.stringify([b.original, b.removed, expected.slice(b.offset, b.offset+b.added),
+        b.oldNoEol, b.newNoEol]);
+    }
+  }
+
   // Keep context lines for validation. A file watcher can deliver the new model
   // either before or after the notification, and the user may edit it meanwhile.
-  function parse(diff, root, previous) {
+  function parse(diff, root) {
     const result = new Map();
     // Cap both parsing and the number of DOM zones a generated patch can create.
     const lines = diff.split(/\r?\n/, 30001);
-    if (lines.length > 30000) return result;
+    if (lines.length > 30000) return;
     let file, blockCount = 0;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -40,7 +49,7 @@ const codexInlineDiff = (() => {
         const created = line.slice(4).split('\t')[0] === '/dev/null';
         const path = filePath(deleted ? line.slice(4).split('\t')[0].replace(/^a\//, '') : nextPath, root);
         const key = path?.toLowerCase();
-        file = key ? {path, deleted, created, hunks:[], decisions:previous?.get(key)?.decisions ?? new Map()} : undefined;
+        file = key ? {path, root, deleted, created, hunks:[], decisions:new Map()} : undefined;
         if (file) result.set(key, file);
         continue;
       }
@@ -59,7 +68,7 @@ const codexInlineDiff = (() => {
         i++;
         if (kind === ' ') block = undefined;
         else if (!block) {
-          if (++blockCount > 1000) return new Map();
+          if (++blockCount > 1000) return;
           block = {original, offset:expected.length, added:0, removed:[]};
           blocks.push(block);
         }
@@ -76,11 +85,7 @@ const codexInlineDiff = (() => {
         }
       }
       if (old === 0 && next === 0 && start > 0 && blocks.length) {
-        for (const b of blocks) {
-          // New line numbers can shift as Codex edits earlier lines in the same turn.
-          b.key = JSON.stringify([b.original, b.removed, expected.slice(b.offset, b.offset+b.added),
-            b.oldNoEol, b.newNoEol]);
-        }
+        identify({expected, blocks});
         file.hunks.push({start, expected, blocks});
       }
     }
@@ -109,6 +114,152 @@ const codexInlineDiff = (() => {
       expected.push(...source.expected.slice(pos));
       if (blocks.length) result.push({start, expected, blocks});
     }
+    return result;
+  }
+
+  // Freeze only unresolved changes at the turn boundary. A Keep becomes part
+  // of the baseline, and an Undo moves the following lines back into place.
+  function outstanding(review) {
+    const base = new Map();
+    if (!review) return base;
+    for (const {file} of reviewFiles(review)) {
+      const {path, root, created, deleted, conflict} = file;
+      const hunks = pending({...file, proposals:undefined});
+      let shift = 0;
+      for (const h of hunks) {
+        for (const b of h.blocks) {
+          b.offset = b.line - h.start;
+          b.original = b.line + shift;
+          shift += b.removed.length - b.added;
+          delete b.line;
+        }
+        identify(h);
+      }
+      base.set(fileKey(path), {path, root, created, deleted, conflict, hunks});
+    }
+    return base;
+  }
+
+  // Compose A -> B and B -> C in B's coordinates. Only the hunk ranges
+  // are known. Never fill gaps by reading a potentially edited buffer.
+  function compose(prior, next) {
+    if (prior.conflict) return;
+    const spans = [];
+    for (const h of prior.hunks) {
+      spans.push({start:h.start, lines:h.expected, edits:h.blocks.map(b => {
+        const start = h.start + b.offset;
+        return {start, end:start + b.added, before:b.removed, oldNoEol:b.oldNoEol, newNoEol:b.newNoEol};
+      })});
+    }
+    for (const h of next.hunks) {
+      const start = h.blocks[0].original - h.blocks[0].offset;
+      const lines = [], edits = [];
+      let pos = 0;
+      for (const b of h.blocks) {
+        lines.push(...h.expected.slice(pos, b.offset), ...b.removed);
+        pos = b.offset + b.added;
+        edits.push({start:b.original, end:b.original + b.removed.length,
+          after:h.expected.slice(b.offset, pos), oldNoEol:b.oldNoEol, newNoEol:b.newNoEol});
+      }
+      lines.push(...h.expected.slice(pos));
+      spans.push({start, lines, edits});
+    }
+
+    const groups = [];
+    for (const span of spans.sort((a, b) => a.start - b.start)) {
+      let group = groups.at(-1);
+      if (!group || span.start > group.start + group.lines.length) {
+        group = {start:span.start, lines:[], edits:[]};
+        groups.push(group);
+      }
+      const offset = span.start - group.start;
+      for (let i = 0; i < span.lines.length; i++) {
+        if (offset+i < group.lines.length && group.lines[offset+i] !== span.lines[i]) return;
+        group.lines[offset+i] = span.lines[i];
+      }
+      group.edits.push(...span.edits);
+    }
+
+    const hunks = [];
+    let oldShift = 0, newShift = 0;
+    for (const group of groups) {
+      const start = group.start + newShift, expected = [], blocks = [];
+      const slice = (a, b) => group.lines.slice(a - group.start, b - group.start);
+      const edits = group.edits.sort((a, b) => a.start - b.start || a.end - b.end);
+      let pos = group.start;
+      for (let i = 0; i < edits.length;) {
+        // Edits to the same lines form one block, even when the second turn
+        // replaces only part of the first insertion.
+        const from = edits[i].start, first = i;
+        let end = from;
+        while (i < edits.length && edits[i].start <= end) end = Math.max(end, edits[i++].end);
+        const cluster = edits.slice(first, i);
+        function side(field) {
+          const result = [];
+          let cursor = from;
+          for (const edit of cluster) {
+            if (!edit[field]) continue;
+            result.push(...slice(cursor, edit.start), ...edit[field]);
+            cursor = edit.end;
+          }
+          return result.concat(slice(cursor, end));
+        }
+        const removed = side('before'), added = side('after');
+        expected.push(...slice(pos, from));
+        const lastPrior = cluster.findLast(e => e.before && e.end === end);
+        const lastNext = cluster.findLast(e => e.after && e.end === end);
+        const oldNoEol = (lastPrior ?? lastNext).oldNoEol;
+        const newNoEol = (lastNext ?? lastPrior).newNoEol;
+        // A later turn can restore just one end of a previous replacement.
+        let left = 0, right = 0;
+        while (left < removed.length && removed[left] === added[left] &&
+            !!(oldNoEol && left === removed.length - 1) === !!(newNoEol && left === added.length - 1)) left++;
+        while (!oldNoEol && !newNoEol && right < Math.min(removed.length, added.length) - left &&
+            removed.at(-1-right) === added.at(-1-right)) right++;
+        if (left + right !== removed.length || removed.length !== added.length) {
+          blocks.push({original:from + oldShift + left, offset:expected.length + left,
+            removed:removed.slice(left, removed.length - right), added:added.length - left - right,
+            oldNoEol, newNoEol});
+        }
+        expected.push(...added);
+        oldShift += removed.length - (end - from);
+        newShift += added.length - (end - from);
+        pos = end;
+      }
+      if (blocks.length) {
+        expected.push(...slice(pos));
+        identify({expected, blocks});
+        hunks.push({start, expected, blocks});
+      }
+    }
+    return hunks;
+  }
+
+  // Notifications within a turn are cumulative. Always use the same frozen
+  // base for them so a repeated snapshot cannot double the changes.
+  function combine(base, diff, root, previous) {
+    const incoming = parse(diff, root);
+    if (!incoming) return;
+    const result = new Map();
+    for (const [key, file] of base) result.set(key, {...file, persisted:true});
+    for (const [key, file] of incoming) {
+      if (!file.hunks.length) continue;
+      const prior = base.get(key);
+      if (prior) {
+        const hunks = compose(prior, file);
+        if (!hunks) {
+          file.conflict = true;
+          file.hunks = prior.hunks.concat(file.hunks);
+        } else {
+          file.hunks = hunks;
+          file.created = prior.created;
+          if (file.created) file.root = prior.root;
+        }
+      }
+      result.set(key, file);
+    }
+    for (const [key, file] of result)
+      file.decisions = previous?.get(key)?.decisions ?? new Map();
     return result;
   }
 
@@ -237,7 +388,8 @@ const codexInlineDiff = (() => {
       const exact = (file.restored || copy.lastResolvedContent === undefined) &&
         originalText(file, lines, model.getEOL()) === model.getValue();
       if (copy.isDisposed()) return;
-      const writable = !copy.isReadonly() && !disk.readonly;
+      // Restoring a review must never refresh an unsaved buffer from disk.
+      const writable = !file.persisted && !copy.isReadonly() && !disk.readonly;
       if (writable && copy.lastResolvedContent === undefined) {
         // Hot exit can restore a buffer after the file changed on disk.
         if (exact && copy.resolveFromContent && disk.value && !copy.hasState(2) &&
@@ -259,7 +411,7 @@ const codexInlineDiff = (() => {
   }
 
   function syncDirty(file, model) {
-    if (!file.hunks.length || file.checked === model.id) return;
+    if (file.conflict || !file.hunks.length || file.checked === model.id) return;
     file.checked = model.id;
     file.proposals = undefined;
     const copy = textFiles?.files.get(model.uri);
@@ -301,8 +453,7 @@ const codexInlineDiff = (() => {
       ({...b, line:b.line + found - hunk.start}))};
   }
 
-  // Monaco sets the outer zone to the full scroll width. Keep its text in a
-  // separate column that follows the visible editor width, even without word wrap.
+  // Keep the editor's font and tab stops when rendering the original text.
   function textZone(editor, model, afterLineNumber, parts, preview = false) {
     const doc = editor.getContainerDomNode().ownerDocument;
     const domNode = doc.createElement('div');
@@ -319,28 +470,77 @@ const codexInlineDiff = (() => {
       title.textContent = labels.preview[language(doc)];
       column.appendChild(title);
     }
+    const removed = [];
     for (const [kind, lines] of parts) {
       if (!lines.length) continue;
       const text = doc.createElement('div');
       text.className = 'codex-ide-' + kind;
-      // An empty final line needs a line box of its own.
-      text.textContent = lines.join('\n') + (lines.at(-1) === '' ? '\u200b' : '');
+      if (kind === 'removed') removed.push({text, lines});
+      else setZoneLines(text, lines);
       column.appendChild(text);
     }
-    return {afterLineNumber, domNode, ordinal:1, suppressMouseDown:true};
+    return {afterLineNumber, domNode, ordinal:1, suppressMouseDown:true, removed};
   }
 
-  function measureTextZones(editor, zones) {
+  function setZoneLines(text, lines) {
+    // An empty final line needs a line box of its own.
+    text.textContent = lines.join('\n') + (lines.at(-1) === '' ? '\u200b' : '');
+  }
+
+  // Use Monaco's own wrap points and continuation indentation, just like its
+  // inline diff editor. Batch all removed lines into one layout request.
+  function renderRemoved(editor, blocks) {
+    if (!blocks.length) return;
+    const {isViewportWrapping, wrappingColumn} = editor.getLayoutInfo();
+    const wrap = isViewportWrapping || wrappingColumn > 0;
+    const source = wrap ? blocks.flatMap(b => b.lines) : [];
+    const computer = wrap && editor._getViewModel?.()?.createLineBreaksComputer?.({
+      getLineContent:line => source[line - 1], getLineInjectedText:() => null
+    });
+    if (!computer) {
+      for (const {text, lines} of blocks) {
+        if (wrap) text.style.cssText = 'white-space:break-spaces;overflow-wrap:anywhere;width:100%';
+        setZoneLines(text, lines);
+      }
+      return;
+    }
+    for (let i = 1; i <= source.length; i++) computer.addRequest(i, null);
+    const breaks = computer.finalize();
+    let index = 0;
+    for (const {text, lines} of blocks) {
+      const visual = [];
+      for (const line of lines) {
+        const info = breaks[index++];
+        if (!info) { visual.push(line); continue; }
+        const indent = ' '.repeat(info.wrappedTextIndentLength);
+        let start = 0;
+        for (const end of info.breakOffsets) {
+          visual.push((start ? indent : '') + line.slice(start, end));
+          start = end;
+        }
+      }
+      setZoneLines(text, visual);
+    }
+  }
+
+  function measureTextZones(editor, zones, width) {
     if (!zones.length) return;
+    renderRemoved(editor, zones.flatMap(zone => zone.removed));
     const doc = editor.getContainerDomNode().ownerDocument;
     // Measure in one layout pass before insertion. Offscreen zones are normally
     // display:none, so measuring after insertion would shift content on scroll.
     const holder = doc.createElement('div');
     holder.style.cssText = 'position:absolute;inset:0;contain:strict;visibility:hidden;pointer-events:none';
+    holder.style.width = width + 'px';
     for (const zone of zones) holder.appendChild(zone.domNode);
     doc.body.appendChild(holder);
     try {
-      for (const zone of zones) zone.heightInPx = zone.domNode.offsetHeight;
+      const {isViewportWrapping, verticalScrollbarWidth} = editor.getLayoutInfo();
+      for (const zone of zones) {
+        zone.heightInPx = zone.domNode.offsetHeight;
+        const content = zone.domNode.scrollWidth;
+        if (!isViewportWrapping && content > width) zone.minWidthInPx = content + verticalScrollbarWidth;
+      }
     } finally {
       holder.remove();
     }
@@ -396,6 +596,9 @@ const codexInlineDiff = (() => {
         white-space:break-spaces; overflow-wrap:anywhere; word-break:normal;
         color:var(--vscode-editor-foreground); user-select:none;
       }
+      .codex-ide-zone-text > .codex-ide-removed {
+        white-space:pre; overflow-wrap:normal; width:max-content; min-width:100%;
+      }
       .codex-ide-preview-title {
         color:var(--vscode-descriptionForeground); font-size:12px;
         font-family:var(--vscode-font-family);
@@ -448,7 +651,7 @@ const codexInlineDiff = (() => {
   function reviewHunks(file, model) {
     let index;
     return pending(file).map(source => {
-      if ((file.merged || file.preview) && !index && !matches(model, source) &&
+      if ((file.persisted || file.merged || file.preview) && !index && !matches(model, source) &&
           model.getLineCount() <= 50000) index = lineIndex(model);
       return {source, hunk:locate(model, source, index)};
     });
@@ -495,6 +698,7 @@ const codexInlineDiff = (() => {
           }
           if (changed) {
             review.revision = ++revision;
+            save(threadId, review);
             publish(threadId);
           }
         }
@@ -533,7 +737,7 @@ const codexInlineDiff = (() => {
       const model = editor.getModel();
       const key = model?.uri.scheme === 'file' && !editor.getRawOptions().inDiffEditor &&
         fileKey(model.uri.fsPath);
-      const file = files.get(key)?.deleted ? undefined : files.get(key);
+      const file = files.get(key)?.deleted || files.get(key)?.conflict ? undefined : files.get(key);
       if (!file && !active) return;
       header?.remove();
       header = undefined;
@@ -541,7 +745,10 @@ const codexInlineDiff = (() => {
       const decorations = [], nextZones = [], textZones = [];
       rows = [];
       function addTextZone(zone) {
-        rows.push(zone.domNode.firstChild);
+        // Removed lines scroll with the code. Keep preview labels and actions pinned.
+        for (const row of zone.domNode.firstChild.children) {
+          if (!row.classList.contains('codex-ide-removed')) rows.push(row);
+        }
         textZones.push(zone);
         nextZones.push(zone);
       }
@@ -573,6 +780,7 @@ const codexInlineDiff = (() => {
           recordDecision(plan);
           review.revision = ++revision;
           review.failed = false;
+          save(activeThread, review);
           refresh();
           editor.focus();
         }
@@ -622,7 +830,7 @@ const codexInlineDiff = (() => {
       }
       measuredWidth = columnWidth();
       for (const row of rows) row.style.width = measuredWidth + 'px';
-      measureTextZones(editor, textZones);
+      measureTextZones(editor, textZones, measuredWidth);
       highlights.set(decorations);
       if (zones.length || nextZones.length) editor.changeViewZones(accessor => {
         for (const id of zones) accessor.removeZone(id);
@@ -683,7 +891,7 @@ const codexInlineDiff = (() => {
           if (typeof change.diff !== 'string' || change.diff.length > 2_000_000) continue;
           const start = change.diff.search(/^@@ -/m);
           if (start < 0) continue;
-          const file = parse('--- a/' + path + '\n+++ b/' + path + '\n' + change.diff.slice(start), root).get(key);
+          const file = parse('--- a/' + path + '\n+++ b/' + path + '\n' + change.diff.slice(start), root)?.get(key);
           if (file?.hunks.length) result.set(key, {...file, restored:true});
         }
       }
@@ -718,10 +926,66 @@ const codexInlineDiff = (() => {
     }
   }
 
+  // A deletion patch has its own Undo. Only retire stale edits to files
+  // removed outside the review, never dirty buffers or inaccessible files.
+  async function missingFile(review, file) {
+    if (file.deleted || !review.uri) return false;
+    const resource = review.uri.constructor.file(file.path);
+    if (textFiles.files.get(resource)?.isDirty()) return false;
+    try {
+      await fileService.resolve(resource);
+      return false;
+    } catch (error) {
+      // VS Code resolve maps EntryNotFound to FileOperationResult.FILE_NOT_FOUND.
+      // exists() also returns false for permission and provider errors.
+      if (error.fileOperationResult !== 1 && error.code !== 'ENOENT') return false;
+    }
+    const root = file.root ?? review.root;
+    const directoryKey = fileKey(root)?.replace(/\/$/, '');
+    if (!directoryKey || !fileKey(file.path)?.startsWith(directoryKey + '/')) return false;
+    try {
+      const directory = await fileService.stat(review.uri.constructor.file(root));
+      return directory.isDirectory && !textFiles.files.get(resource)?.isDirty();
+    } catch {
+      return false; // The workspace itself may be offline.
+    }
+  }
+
+  function dismissPlan(file, action) {
+    return {file, action, edits:[], blocks:pending(file).flatMap(h => h.blocks)};
+  }
+
+  // Wait for atomic saves and file moves to settle before checking the disk.
+  function schedulePrune() {
+    clearTimeout(pruneTimer);
+    const threadId = activeThread, review = reviews.get(threadId);
+    if (!review?.files.size || !fileService) return;
+    const timer = pruneTimer = setTimeout(async () => {
+      const version = review.revision;
+      const current = () => timer === pruneTimer && activeThread === threadId && reviews.get(threadId) === review &&
+        review.revision === version && !review.busy;
+      if (!current()) return;
+      const stale = [];
+      for (const {file} of reviewFiles(review)) {
+        if (await missingFile(review, file)) stale.push(file);
+        if (!current()) return;
+      }
+      if (!stale.length) return;
+      for (const file of stale) {
+        const resource = review.uri.constructor.file(file.path);
+        if (!textFiles.files.get(resource)?.isDirty()) recordDecision(dismissPlan(file, 'keep'));
+      }
+      review.revision = ++revision;
+      review.failed = false;
+      save(threadId, review);
+      refresh();
+    }, 350);
+  }
+
   // A file creation/deletion is reversible only if the diff describes the
   // entire file. Never replace a recreated file or delete subsequent edits.
   async function fileOperation(review, file, resource, fs) {
-    const root = fileKey(review.root)?.replace(/\/$/, '');
+    const root = fileKey(file.root ?? review.root)?.replace(/\/$/, '');
     const hunk = file.hunks[0], block = hunk.blocks[0];
     if (!root || !file.path.toLowerCase().startsWith(root + '/') || file.path.split('/').includes('..') ||
         file.hunks.length !== 1 || hunk.start !== 1 || hunk.blocks.length !== 1 ||
@@ -756,13 +1020,28 @@ const codexInlineDiff = (() => {
         if (!current()) return;
         const resource = review.uri?.constructor.file(file.path);
         if (!resource) throw Error('No local file URI');
-        if (file.deleted || (file.created && action === 'undo')) {
+        // Keep All may run before the file watcher or the startup check.
+        if (action === 'keep' && await missingFile(review, file)) {
+          plans.push(dismissPlan(file, action));
+          continue;
+        }
+        // Conflicting contexts cannot be safely undone. Keep only dismisses
+        // the review and never writes the overlapping hunks.
+        if (file.conflict && action === 'undo') throw Error('Overlapping changes');
+        if (file.conflict || file.deleted || (file.created && action === 'undo')) {
           if (action === 'undo') operations.push(await fileOperation(review, file, resource, fs));
-          plans.push({file, action, edits:[], blocks:pending(file).flatMap(h => h.blocks)});
+          plans.push(dismissPlan(file, action));
           continue;
         }
         // Resolve in the background, without opening tabs or changing focus.
-        const ref = await models.createModelReference(resource);
+        let ref;
+        try {
+          ref = await models.createModelReference(resource);
+        } catch (error) {
+          if (action !== 'keep' || !await missingFile(review, file)) throw error;
+          plans.push(dismissPlan(file, action));
+          continue;
+        }
         references.push(ref);
         const model = ref.object.textEditorModel;
         if (!current()) return;
@@ -792,6 +1071,7 @@ const codexInlineDiff = (() => {
         if (!result.isApplied) throw Error('Workspace edit failed');
       }
       for (const plan of plans) recordDecision(plan);
+      save(threadId, review);
     } catch (error) {
       review.failed = true;
       console.warn('Codex IDE review', error);
@@ -812,12 +1092,109 @@ const codexInlineDiff = (() => {
   function activate(threadId) {
     activeThread = threadId;
     files = reviews.get(threadId)?.files ?? new Map();
+    schedulePrune();
     for (const copy of textFiles?.files.models ?? []) {
       if (copy.resource.scheme !== 'file' || !copy.textEditorModel) continue;
       const file = files.get(fileKey(copy.resource.fsPath));
       if (file && !file.deleted) syncDirty(file, copy.textEditorModel);
     }
     refresh();
+  }
+
+  function cache(threadId, review) {
+    review.revision = ++revision;
+    review.uri = uri;
+    reviews.delete(threadId);
+    reviews.set(threadId, review);
+    if (reviews.size > 12) {
+      const oldest = [...reviews.keys()].find(id => id !== activeThread && id !== threadId &&
+        !reviews.get(id).busy && ![...views.values()].includes(id));
+      if (oldest) reviews.delete(oldest);
+    }
+    return review;
+  }
+
+  // PROFILE / MACHINE keeps source text local and accessible from another
+  // workspace. Persist patch data only, never models or unsaved proposals.
+  function save(threadId, review) {
+    if (!storage || !threadId || reviews.get(threadId) !== review) return;
+    try {
+      const {root, turnId} = review;
+      const state = {root, turnId};
+      if (review.diff !== undefined && !review.completed) {
+        // An interrupted turn may send a larger cumulative patch after reload.
+        state.diff = review.diff;
+        state.base = [...review.base.values()];
+        state.actions = [];
+        for (const file of review.files.values()) for (const h of file.hunks)
+          for (const b of h.blocks) state.actions.push(file.decisions.get(b.key)?.action);
+      } else {
+        // An empty snapshot is intentional. Don't resurrect an already
+        // reviewed change from the chat history on the next hot exit.
+        state.base = [...outstanding(review).values()];
+      }
+      const data = JSON.stringify(state, (key, value) => key === 'key' ? undefined : value);
+      storage.store(storagePrefix + threadId, data, 0, 1);
+    } catch (error) {
+      console.warn('Codex IDE could not save review', error);
+    }
+  }
+
+  function restore(threadId) {
+    if (!threadId || reviews.has(threadId)) return reviews.get(threadId);
+    try {
+      const data = storage?.get(storagePrefix + threadId, 0);
+      if (!data) return;
+      const {root, turnId, diff, base:entries, actions} = JSON.parse(data);
+      const base = new Map();
+      for (const file of entries) {
+        for (const h of file.hunks) identify(h);
+        base.set(fileKey(file.path), file);
+      }
+      const files = combine(base, diff ?? '', root);
+      let i = 0;
+      for (const file of files.values()) {
+        file.persisted = true;
+        if (actions) for (const h of file.hunks) for (const b of h.blocks) {
+          const action = actions[i++];
+          if (action === 'keep' || action === 'undo') file.decisions.set(b.key, {action});
+        }
+      }
+      return cache(threadId, {root, turnId, diff, base, files, completed:diff === undefined});
+    } catch (error) {
+      console.warn('Codex IDE could not restore review', error);
+    }
+  }
+
+  function initialize(view, services) {
+    if (textFiles) return;
+    const {codeEditorService, contextService, textFileService, storageService, fs} = services();
+    textFiles = textFileService;
+    storage = storageService;
+    fileService = fs;
+    fileService.onDidFilesChange(event => {
+      if (!uri || (!event.gotDeleted() && !event.gotAdded())) return;
+      for (const file of files.values()) {
+        // contains() also reports deletions of an ancestor directory.
+        if (!file.deleted && event.contains(uri.constructor.file(file.path), 2, 1)) {
+          schedulePrune();
+          break;
+        }
+      }
+    });
+    uri = contextService.getWorkspace().folders[0]?.uri ?? view.extension.location ?? textFiles.files.models[0]?.resource;
+    textFiles.files.retainResolvedContent?.();
+    codeEditorService.onCodeEditorAdd(attach);
+    for (const editor of codeEditorService.listCodeEditors()) attach(editor);
+    storage.onDidChangeValue(0, undefined)(event => {
+      if (!event.external || !event.key.startsWith(storagePrefix)) return;
+      const id = event.key.slice(storagePrefix.length);
+      if (!reviews.has(id) && activeThread !== id && ![...views.values()].includes(id)) return;
+      reviews.delete(id);
+      restore(id);
+      if (activeThread === id) activate(id);
+      else publish(id);
+    });
   }
 
   function isCodex(view) {
@@ -844,72 +1221,92 @@ const codexInlineDiff = (() => {
     if (turnId && (directory || turnId !== info.turnId)) Object.assign(info, {turnId, turnCwd:directory});
     roots.set(threadId, info);
     const previous = reviews.get(threadId);
-    if (!previous?.diff) return;
+    if (!previous?.diff || previous.completed) return;
     const root = reviewRoot(threadId, previous.turnId);
     if (!root || previous.root === root) return;
     // Replace the review so pending actions against the old paths are invalidated.
-    const files = parse(previous.diff, root, previous.files);
-    reviews.set(threadId, {...previous, root, files, revision:++revision, failed:false, busy:false});
+    const files = combine(previous.base, previous.diff, root, previous.files);
+    if (!files) return;
+    const review = cache(threadId, {...previous, root, files, failed:false, busy:false});
+    save(threadId, review);
     if (activeThread === threadId) activate(threadId);
     else publish(threadId);
+  }
+
+  // A new turn can arrive without a matching completion (interrupt, reload,
+  // or queued follow-up). Seal the last snapshot before accepting new diffs.
+  // Keep the live file objects so pending Keep/Undo actions still apply.
+  function sealTurn(threadId, review) {
+    if (!review?.diff || review.completed || !review.root) return;
+    review.completed = true;
+    review.diff = undefined;
+    review.base = undefined;
+    save(threadId, review);
   }
 
   function observe(view, message, services) {
     try {
       if (!isCodex(view)) return;
       // Begin retaining the saved baseline before the first turn changes a file.
-      if (!textFiles) {
-        textFiles = services()[2];
-        textFiles?.files.retainResolvedContent?.();
-      }
+      initialize(view, services);
       if (message?.hostId !== 'local') return;
       const {type, method, params} = message;
       // Relative diff headers are rooted in the thread's working directory.
       const thread = type === 'mcp-response' ? message.message?.result?.thread :
         type === 'mcp-notification' && method === 'thread/started' ? params?.thread : undefined;
-      if (thread?.id) rememberRoot(thread.id, thread.cwd);
+      if (thread?.id) {
+        if (thread.turns?.length && !reviews.has(thread.id)) {
+          const restored = restore(thread.id);
+          if (restored && (!views.size || activeThread === thread.id)) activate(thread.id);
+        }
+        rememberRoot(thread.id, thread.cwd);
+      }
       if (method === 'thread/deleted') {
         roots.delete(params?.threadId);
         reviews.delete(params?.threadId);
+        storage.remove(storagePrefix + params?.threadId, 0);
         if (params?.threadId === activeThread) activate(activeThread);
         else publish(params?.threadId);
         return;
       }
+      if (type === 'mcp-notification' && (method === 'turn/started' || method === 'turn/completed')) {
+        const threadId = params?.threadId, turnId = params?.turn?.id;
+        if (!threadId || !turnId) return;
+        const review = restore(threadId);
+        if (method === 'turn/started') {
+          if (review?.turnId !== turnId) sealTurn(threadId, review);
+          // A text-only follow-up may never emit a diff notification.
+          if (review && activeThread === threadId && files !== review.files) activate(threadId);
+          else if (review) publish(threadId);
+        } else if (review?.turnId === turnId) sealTurn(threadId, review);
+        return;
+      }
       const live = type === 'mcp-notification' && method === 'turn/diff/updated' && typeof params?.diff === 'string';
       if (!live && (!thread?.turns?.length || reviews.has(thread.id))) return;
-      const [codeEditors, workspace] = services();
-      const folders = workspace.getWorkspace().folders;
       const threadId = live ? params.threadId : thread.id;
-      const root = reviewRoot(threadId, live ? params.turnId : undefined);
-      const previous = reviews.get(threadId);
+      const previous = live ? restore(threadId) : undefined;
+      const root = reviewRoot(threadId, live ? params.turnId : undefined) ??
+        (live && previous?.turnId === params.turnId ? previous?.root : undefined);
       let review;
       if (live) {
-        const {turnId} = params;
-        const sameTurn = previous && previous.turnId === turnId && previous.root === root;
+        const {turnId, diff} = params;
+        const sameTurn = previous && previous.turnId === turnId;
         // Bound the amount of work on the renderer thread for generated files.
-        const diff = params.diff.length <= 2_000_000 ? params.diff : '';
-        if (sameTurn && previous.diff === diff) return;
-        review = {turnId, root, diff, files:parse(diff, root, sameTurn ? previous.files : undefined)};
+        if (diff.length > 2_000_000 || !diff.trim() || (sameTurn && (previous.completed ||
+            (previous.diff === diff && previous.root === root)))) return;
+        const base = sameTurn ? previous.base : outstanding(previous);
+        const files = combine(base, diff, root, sameTurn ? previous.files : undefined);
+        if (!files) return;
+        review = {turnId, root, diff, base, files};
       } else {
         review = {root, files:restoredFiles(thread, root)};
         if (!review.files.size) return;
       }
-      review.uri = folders[0]?.uri ?? view.extension.location ?? textFiles?.files.models[0]?.resource;
-      review.revision = ++revision;
-      reviews.delete(threadId);
-      reviews.set(threadId, review);
+      cache(threadId, review);
+      if (live) save(threadId, review);
       // Background notifications must not replace the selected chat's decorations.
       if (!views.size || activeThread === threadId) activate(threadId);
       else publish(threadId);
-      if (reviews.size > 12) {
-        const oldest = [...reviews.keys()].find(id => id !== activeThread && id !== threadId);
-        reviews.delete(oldest);
-      }
-      if (!subscribed) {
-        subscribed = true;
-        codeEditors.onCodeEditorAdd(attach);
-        for (const editor of codeEditors.listCodeEditors()) attach(editor);
-      }
     } catch (error) {
       console.warn('Codex IDE inline diff', error);
     }
@@ -919,6 +1316,7 @@ const codexInlineDiff = (() => {
     if (message?.type !== 'codex-ide-review' || !isCodex(view)) return false;
     const {threadId, path} = message;
     if (typeof threadId !== 'string') return true;
+    initialize(view, getServices);
     if (message.detach) {
       if (views.get(view) === threadId) views.set(view, undefined);
       if (activeThread === threadId) activate([...views.values()].find(Boolean));
@@ -946,10 +1344,14 @@ const codexInlineDiff = (() => {
       return true;
     }
     if (!views.has(view)) view._mountDisposables.add({dispose:() => views.delete(view)});
+    restore(threadId);
     rememberRoot(threadId, message.cwd, message.turnId, message.turnCwd);
     views.set(view, threadId);
     if (activeThread !== threadId) activate(threadId);
-    else publish(threadId);
+    else {
+      schedulePrune();
+      publish(threadId);
+    }
     return true;
   };
   return observe;

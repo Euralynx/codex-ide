@@ -93,26 +93,27 @@ function workbench(text) {
 
   // Observe host-to-webview notifications before delivery, including background tabs.
   // Resolve the service identifiers from this build instead of hard-coding minified names.
-  const bindings = [...text.matchAll(/(?:\bvar |,)([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService|hostService|notificationService)"\)/g)];
+  const bindings = [...text.matchAll(/(?:\bvar |,)([\w$]+)=[\w$]+\("(codeEditorService|contextService|textFileService|editorService|textModelService|IWorkspaceEditService|fileService|hostService|notificationService|storageService)"\)/g)];
   const service = name => {
     const matches = bindings.filter(m => m[2] === name);
     if (matches.length !== 1) throw Error('Cannot identify ' + name);
     return matches[0][1];
   };
+  const reviewServices = ['codeEditorService', 'contextService', 'textFileService', 'storageService']
+    .map(name => name + ':s.get(' + service(name) + ')').join(',') + ',fs:s.get(' + service('fileService') + ')';
   text = replaceOnce(text, message, message + 'if(codexToolbarMessage(this,f,' +
     '()=>this._instantiationService.invokeFunction(s=>({host:s.get(' + service('hostService') +
     '),workspace:s.get(' + service('contextService') + '),fs:s.get(' + service('fileService') +
     '),notifications:s.get(' + service('notificationService') + ')})))||codexInlineDiff.subscribe(this,f,' +
     '()=>this._instantiationService.invokeFunction(s=>({editors:s.get(' + service('editorService') +
     '),models:s.get(' + service('textModelService') + '),bulk:s.get(' + service('IWorkspaceEditService') +
-    '),fs:s.get(' + service('fileService') + ')}))))return;');
+    '),' + reviewServices + '}))))return;');
   const sends = [...text.matchAll(/postMessage\(([\w$]+),[\w$]+\)\{(?=return this\._send\("message",)/g)];
   if (sends.length !== 1) throw Error('Cannot identify webview message delivery.');
   const [send] = sends;
   const offset = send.index + send[0].length;
-  const observe = 'codexInlineDiff(this,' + send[1] + ',()=>this._instantiationService.invokeFunction(services=>[' +
-    'services.get(' + service('codeEditorService') + '),services.get(' + service('contextService') + '),' +
-    'services.get(' + service('textFileService') + ')]));';
+  const observe = 'codexInlineDiff(this,' + send[1] + ',()=>this._instantiationService.invokeFunction(s=>({' +
+    reviewServices + '})));';
   text = text.slice(0, offset) + observe + text.slice(offset);
   const diff = replaceOnce(snippet('vscode-diff.js'), 'CODEX_DIFF_LABELS', localizedMessages('diff'));
   const title = replaceOnce(snippet('vscode-title.js'), 'CODEX_WORKSPACE_LABELS', localizedMessages('workspace'));
@@ -292,7 +293,8 @@ const recipes = [
         input + '.status.isPersistentTurnSleeping&&!' + input + '.view.isQuestionOpen&&!' + status + '.isStopping,children:' + result + '})';
       text = replaceOnce(text, end, end.replace(',' + result + '}', ',' + provider + '}'));
       const [controls] = capture(text, /children:\[(\w+),u,m\]\}\),g\[30\]=\1,g\[31\]=u,g\[32\]=m/g);
-      return replaceOnce(text, controls, controls.replace(',u,m]', ',v&&u?(0,o.jsx)(CodexUsage,{}):null,u,m]'));
+      return replaceOnce(text, controls, controls.replace(',u,m]',
+        ',u?(0,o.jsx)(CodexFastMode,{}):null,v&&u?(0,o.jsx)(CodexUsage,{}):null,u,m]'));
     }
   },
   {
@@ -364,8 +366,14 @@ const recipes = [
       text = replaceOnce(text, state, '[confirmation,' + set + ']=(0,d.useState)(!1),' + confirm + '=!!confirmation');
       const label = modern ? 'let rI=eb,rk=nb' : 'let rH=eM,rF=nR';
       text = replaceOnce(text, label, label.replace('=', '=' + active + '?historyConfirmLabel(' + intl + ',confirmation):'));
+      const [boundary] = capture(text, /"data-codex-escape-boundary":\w+,ref:/g);
+      // Keep Escape from reaching the native row's cancellation handler.
+      text = replaceOnce(text, boundary, '...e.historyMenu&&' + active +
+        '&&{"data-ide-history-confirming":"",onMouseLeave:()=>' + set + '(!1),' +
+        'onKeyDownCapture:event=>{if(event.key==="Escape")event.stopPropagation()}},' + boundary);
       const [button] = capture(text, /autoFocus:!0,"aria-describedby":\w+,size:"3xs",color:"danger",variant:"soft"/g);
-      text = replaceOnce(text, button, button.replace('"danger"', 'confirmation?.target?"danger":"secondary"'));
+      text = replaceOnce(text, button, '"data-ide-history-confirm":"",' +
+        button.replace('"danger"', 'confirmation?.target?"danger":"secondary"'));
       const run = set + '(!1),' + archive + '?.()';
       text = replaceOnce(text, run, run.replace(',', ',confirmation?.target?confirmation.confirm():'));
       const slot = modern ? 'rm&&"min-w-[26px]",ey),' : 'rS&&"min-w-[26px]",eb),';
