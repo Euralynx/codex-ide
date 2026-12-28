@@ -80,6 +80,25 @@ function toolbarTooltip(content, button) {
   return historyElement(n('i2sC').m, {content, side:'bottom'}, button);
 }
 
+// Home and thread headers can mount separately during navigation. Both must
+// read the latest list, including closes that happened before the next render.
+function createTabStore(initialKey) {
+  let state = {ids:[], selected:null, closing:[]};
+  const listeners = new Set();
+  return {
+    initialKey, startup:'waiting',
+    get:() => state,
+    subscribe(notify) {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
+    set(next) {
+      state = next;
+      for (const notify of listeners) notify();
+    }
+  };
+}
+
 function CodexChatTabs({title, tasks, titles, busy}) {
   const R = historyReact, el = historyElement;
   const signals = n('fo2r'), scope = signals.g(n('OWtl').u);
@@ -90,8 +109,8 @@ function CodexChatTabs({title, tasks, titles, busy}) {
   const {isFetching} = n('u0fC').H();
   const draft = ideText(intl, 'newChat', 'codex.taskRow.title');
   const closeLabel = ideText(intl, 'closeTab');
-  const store = window[ideTabStore] ??= {ids:[], initialKey:key, startup:'waiting'};
-  const [revision, redraw] = R.useReducer(x => x + 1, 0);
+  const store = window[ideTabStore] ??= createTabStore(key);
+  const tabs = R.useSyncExternalStore(store.subscribe, store.get);
   const strip = R.useRef(null);
   const chats = R.useMemo(() => tasks.flatMap(item => item.conversation ? [item.conversation] : []), [tasks]);
   // The home route mounts before history arrives. A requested draft or a
@@ -109,22 +128,30 @@ function CodexChatTabs({title, tasks, titles, busy}) {
     function startDraft(event) {
       if (!event.target.closest?.('[data-codex-composer-root]')) return;
       store.startup = 'done';
-      redraw();
+      store.set({...store.get()});
     }
     document.addEventListener('input', startDraft, true);
     return () => document.removeEventListener('input', startDraft, true);
   }, [restoring, isFetching, latest, scope, store]);
+  // A route can still point at a closed tab while its neighbor loads. Ignore
+  // only those in-flight routes, so a later visit from history opens it again.
+  const leaving = tabs.closing.includes(active) && active !== tabs.selected;
+  const selectedId = leaving ? tabs.selected : active;
   const visible = R.useMemo(() => {
     if (restoring) return [];
     const recent = chats.map(chat => chat.conversationId);
-    const next = store.ids.filter(id => id === active || (id && (!recent.length || recent.includes(id))));
-    if (!next.includes(active)) next.push(active);
+    const next = tabs.ids.filter(id => id === selectedId || (id && (!recent.length || recent.includes(id))));
+    if (!next.includes(selectedId)) next.push(selectedId);
     return next;
-  }, [revision, restoring, active, chats, store]);
+  }, [restoring, selectedId, chats, tabs]);
   R.useLayoutEffect(() => {
-    if (!restoring) store.startup = 'done';
-    store.ids = visible;
-  }, [restoring, visible, store]);
+    if (restoring || store.get() !== tabs) return;
+    store.startup = 'done';
+    if (selectedId !== tabs.selected || (!leaving && tabs.closing.length) ||
+        visible.length !== tabs.ids.length || visible.some((id, i) => id !== tabs.ids[i])) {
+      store.set({ids:visible, selected:selectedId, closing:leaving ? tabs.closing : []});
+    }
+  }, [restoring, visible, store, tabs, selectedId, leaving]);
 
   const keys = R.useMemo(() => visible.filter(Boolean).map(threadId => ({
     hostId:chats.find(chat => chat.conversationId === threadId)?.hostId ?? 'local', threadId
@@ -138,7 +165,7 @@ function CodexChatTabs({title, tasks, titles, busy}) {
     resize.observe(node);
     reveal();
     return () => resize.disconnect();
-  }, [active, visible.length]);
+  }, [selectedId, visible.length]);
   R.useEffect(() => {
     const node = strip.current;
     function wheel(event) {
@@ -153,13 +180,22 @@ function CodexChatTabs({title, tasks, titles, busy}) {
   function visit(id) {
     if (!id) return newChat();
     const chat = chats.find(chat => chat.conversationId === id);
-    n('E8Sp').B(scope, id, chat?.hostId);
+    return n('E8Sp').B(scope, id, chat?.hostId);
   }
   function close(id) {
-    const rest = visible.filter(key => key !== id);
-    store.ids = rest;
-    if (id === active) visit(rest[Math.min(visible.indexOf(id),rest.length-1)]);
-    else redraw();
+    const current = store.get();
+    const index = current.ids.indexOf(id);
+    if (index < 0 || (!id && current.ids.length === 1)) return;
+    const ids = current.ids.filter(key => key !== id);
+    if (id !== current.selected) {
+      store.set({...current, ids});
+      return;
+    }
+    if (!ids.length) ids.push('');
+    const selected = ids[Math.min(index, ids.length - 1)];
+    const next = {ids, selected, closing:[...current.closing, id]};
+    store.set(next);
+    if (visit(selected) === false && store.get() === next) store.set(current);
   }
   function keydown(event, id, index) {
     if (event.key === 'Delete' && (id || visible.length > 1)) { event.preventDefault(); close(id); return; }
@@ -173,8 +209,8 @@ function CodexChatTabs({title, tasks, titles, busy}) {
   }
   return el('div', {ref:strip, role:'tablist', 'data-ide-tabs':'', 'aria-label':ideText(intl, 'chatTabs')},
     visible.map((id,index) => {
-      const selected = id === active;
-      const name = id ? (selected && typeof title === 'string' && title) ||
+      const selected = id === selectedId;
+      const name = id ? (id === active && typeof title === 'string' && title) ||
         names.find(item => item.threadId === id)?.title ||
         chats.find(chat => chat.conversationId === id)?.title || '…' : draft;
       return el('div', {key:id || 'draft', 'data-ide-tab':'',

@@ -135,12 +135,12 @@ function usagePaths(file) {
 }
 
 const historyMenuAsset = {
-  hint:'698949', find:'ZbbI(e,t,n){n.d(t,{K:', marker:'codex-ide-history-overflow',
-  requires:['leadingItems:', 'preserveBrowserContextMenu:!0', 'c=n("PsLZ")'],
+  hint:'698949', find:'leadingItems:', marker:'codex-ide-history-overflow',
+  requires:['(e,t,n){n.d(t,{K:()=>', 'preserveBrowserContextMenu:!0', 'n("PsLZ")', 'triggerButtonSize:'],
   edit(text) {
-    const [state, pair] = capture(text, /(\[\w+,\w+\])=\(0,c\.useState\)\(!1\)/g);
-    const [menu, items] = capture(text, /getItems:(\w+),renderItem:/g);
-    text = replaceOnce(text, state, 'localMenuState=(0,c.useState)(!1),' + pair +
+    const [state, pair, initial] = capture(text, /(\[[\w$]+,[\w$]+\])=(\(0,[\w$]+\.useState\)\(!1\))(?=,\[[\w$]+,[\w$]+\]=\(0,[\w$]+\.useState\)\(null\))/g);
+    const [menu, items] = capture(text, /getItems:([\w$]+),renderItem:/g);
+    text = replaceOnce(text, state, 'localMenuState=' + initial + ',' + pair +
       '=e.historyMenuState??localMenuState');
     return replaceOnce(text, menu, '/* codex-ide-history-overflow */getItems:e.historyItems?' +
       'async()=>e.historyItems(await ' + items + '()):' + items + ',renderItem:');
@@ -166,48 +166,61 @@ const historyDeleteAsset = {
   }
 };
 
-// Codex bundles the same header twice, with different minified bindings.
-// Either copy can be registered first, depending on the initial route.
-function historyHeader(hint, previous, header, jsx, back, visible, action, pair, title, busy, tasks) {
-  const find = '(e,t,n){n.d(t,{Header:()=>' + header + '});var ' + jsx + '=n("Kkz8")';
-  const marker = 'codex-ide-history-' + header;
+// The loader uses the bundled ID even when the filename or its hash changes.
+function chunkId(file) {
+  if (!file) throw Error('Missing Codex chunk.');
+  const [, id] = capture(fs.readFileSync(file, 'utf8'), /export const __rspack_esm_ids=\[(\d+)\];/g);
+  return id;
+}
+
+// Both routes bundle Header. Only the thread page passes a trailing menu.
+// Keep the existing marker strings so previous installs remain restorable.
+function historyHeader(hint, previous, thread) {
+  const marker = thread ? 'codex-ide-history-ef' : 'codex-ide-history-eg';
   return {
-    hint, previous, find, marker,
-    requires: ['m=n("ygO2")', 'n("u0fC")', 'n("Wm8S")', 'function ed(e)',
+    hint, previous, find:'{Header:()=>', marker,
+    matches: bytes => bytes.includes('.Header,{allowInitialRouteBack:') === thread,
+    requires: ['n("ygO2")', 'n("u0fC")', 'n("Wm8S")',
       'header.recentChats', 'codex.recentTasksMenu.search', 'open-recent-tasks-menu'],
     edit(text, iconFile, menuFile) {
-      const menuChunk = menuFile && /^(\d+)\./.exec(path.basename(menuFile))?.[1];
-      if (!menuChunk) throw Error('Cannot locate the Codex thread menu.');
-      const call = '(0,' + jsx + '.jsx)';
-      const start = unique(text, find);
-      const end = unique(text, 'description:"Back button label for returning to the previous screen"');
+      const menuChunk = chunkId(menuFile);
+      const [, menuModule] = capture(fs.readFileSync(menuFile, 'utf8'),
+        /([a-zA-Z_$][\w$]*)\(e,t,n\)\{n\.d\(t,\{K:\(\)=>[\w$]+\}\);var [\w$]+=n\("Kkz8"\)/g);
+      const start = capture(text, /\(e,t,n\)\{n\.d\(t,\{Header:\(\)=>[\w$]+\}\);var [\w$]+=n\("Kkz8"\)/g).index;
+      const end = unique(text, 'id:"header.back"');
       if (end < start) throw Error('Unexpected Codex header layout.');
       let body = text.slice(start, end);
-      const [, titleSignal] = capture(body, /(\w+)=\w+\.i\(\w+\.u,\(e,\{get:t\}\)=>e\.map\(e=>\{let n=t\(\w+\.o,e\)\?\.summary/g);
-      body = replaceOnce(body, visible + '?' + call + '(' + back + ',{onClick:' + action + '}):null,', '');
-      body = replaceOnce(body, 'showBackButton:' + visible, 'showBackButton:!1');
-      const [settings, newChat] = header === 'eg' ? ['k.t', 'y.B'] : ['x.t', 'w.B'];
-      body = replaceOnce(body, call + '(ep,{}),' + call + '(' + settings + ',{}),' + call + '(' + newChat + ',{})',
-        call + '(' + newChat + ',{iconAsset:historyPlus}),' + call + '(' + settings + ',{})');
-      const [fallback, actions] = pair.split(',');
-      body = replaceOnce(body, 'extension:py-row-y",children:[' + pair + ']',
-        'extension:py-row-y",children:' + call + '(CodexToolbar,{fallback:' + fallback +
+      const [, titleSignal] = capture(body, /([\w$]+)=[\w$]+\.i\([\w$]+\.u,\(e,\{get:t\}\)=>e\.map\(e=>\{let n=t\([\w$]+\.o,e\)\?\.summary/g);
+      const [, busy] = capture(body, /([\w$]+)=[\w$]+\.i\([\w$]+\.u,\(e,\{get:t\}\)=>e\.filter\(e=>t\([\w$]+\.o,e\)\?\.isConversationInProgress\)/g);
+      const [, title] = capture(body, /allowInitialRouteBack:[\w$]+,title:([\w$]+),onBack:[\w$]+,trailing:[\w$]+/g);
+      const [backProps, tasks, action, visible] = capture(body, /mergedTasks:([\w$]+),onBack:([\w$]+),showBackButton:([\w$]+)(?=\}\))/g);
+      const [back, flag, call, handler] = capture(body, /([\w$]+)\?(\(0,[\w$]+\.jsx\))\([\w$]+,\{onClick:([\w$]+)\}\):null,(?=\2\([\w$]+\.\$,\{color:"ghostActive")/g);
+      if (flag !== visible || handler !== action) throw Error('Inconsistent Codex back button bindings.');
+      body = replaceOnce(body, back, '');
+      body = replaceOnce(body, backProps, backProps.replace('showBackButton:' + visible, 'showBackButton:!1'));
+      const [buttons, settings, newChat] = capture(body, /\(0,[\w$]+\.jsx\)\([\w$]+,\{\}\),(\(0,[\w$]+\.jsx\)\([\w$]+\.t,\{\}\)),(\(0,[\w$]+\.jsx\)\([\w$]+\.B,\{\}\))/g);
+      body = replaceOnce(body, buttons, newChat.replace('{}', '{iconAsset:historyPlus}') + ',' + settings);
+      const [toolbar, fallback, actions] = capture(body, /extension:py-row-y",children:\[([a-zA-Z_$][\w$]*),([a-zA-Z_$][\w$]*)\]/g);
+      body = replaceOnce(body, toolbar, 'extension:py-row-y",children:' + call + '(CodexToolbar,{fallback:' + fallback +
         ',actions:' + actions + ',title:' + title + ',titles:' + titleSignal + ',busy:' + busy + ',tasks:' + tasks + '})');
       body = replaceOnce(body, 'className:"draggable extension:px-panel"',
         '"data-ide-chat-header":"",className:"draggable extension:px-panel"');
-      const row = header === 'eg' ? 'T.h' : 'j.h';
-      body = replaceOnce(body, '(' + row + ',{conversationId:n.conversation.conversationId,',
-        '(CodexHistoryRow,{chat:n.conversation,conversationId:n.conversation.conversationId,');
-      const history = replaceOnce(replaceOnce(snippet('history.js'), 'HISTORY_MENU_CHUNK', menuChunk),
-        'HISTORY_ROW', row);
-      body = replaceOnce(body, 'function ed(e)', '/* ' + marker + ' */\n' +
+      const [rowCall, row, props, item] = capture(body, /\(([\w$]+\.h),\{(conversationId:([\w$]+)\.conversation\.conversationId,hostId:\3\.conversation\.hostId,)/g);
+      body = replaceOnce(body, rowCall, '(CodexHistoryRow,{chat:' + item + '.conversation,' + props);
+      const [, list] = capture(body, /\.jsx\)\(([\w$]+),\{localConversations:[\w$]+,onClose:[\w$]+,autoFocusSearch:/g);
+      const entry = 'function ' + list + '(e)';
+      let history = replaceOnce(snippet('history.js'), 'HISTORY_MENU_CHUNK', menuChunk);
+      history = history.replaceAll('HISTORY_MENU_MODULE', () => menuModule);
+      history = replaceOnce(history, 'HISTORY_ROW', row);
+      history = replaceOnce(history, 'HISTORY_LIST', list);
+      body = replaceOnce(body, entry, '/* ' + marker + ' */\n' +
         webviewMessages('tabs') + history +
-        '\n' + snippet('tabs.js') + '\nfunction ed(e)');
+        '\n' + snippet('tabs.js') + '\n' + entry);
       const result = text.slice(0, start) + body + text.slice(end);
       // Only the thread page passes this menu. Leave other header actions intact.
-      if (header !== 'ef') return result;
-      const [trailing] = capture(result, /allowInitialRouteBack:\w+,onBack:u,title:c,trailing:h/g);
-      return replaceOnce(result, trailing, trailing.slice(0, -',trailing:h'.length));
+      if (!thread) return result;
+      const [trailing, keep] = capture(result, /(\.Header,\{allowInitialRouteBack:[\w$]+,onBack:[\w$]+,title:[\w$]+),trailing:[\w$]+(?=\})/g);
+      return replaceOnce(result, trailing, keep);
     }
   };
 }
@@ -216,21 +229,23 @@ function historyHeader(hint, previous, header, jsx, back, visible, action, pair,
 const recipes = [
   historyMenuAsset,
   historyDeleteAsset,
-  historyHeader('408433', '258045', 'eg', 'a', 'ek', '_', 'A', 'i,l', 'w', 'B', 'M'),
-  historyHeader('276539', '360989', 'ef', 'r', 'ex', 'A', 'C', 'a,o', 'b', 'L', 'P'),
+  historyHeader('408433', '258045', false),
+  historyHeader('276539', '360989', true),
   {
     hint:'900418',
     find:'CodexComposerAdapter:()=>',
     marker:'codex-ide-review-summary',
     requires:['d=n("PsLZ")', 'c=n("Wm8S")', '"data-above-composer-conversation-id":', '"data-codex-composer-root":'],
     edit(text) {
+      const [, adapter] = capture(text, /CodexComposerAdapter:\(\)=>([\w$]+)/g);
+      const component = 'function ' + adapter + '(e)';
       const [, id, mode] = capture(text, /let (\w+)="local"===(\w+)\.value\.kind\?\2\.value\.conversationId:null/g);
       const [end, root] = capture(text, /:(\w+)=\w+\[\d+\],\1(?=\}function \w+\(e\)\{return"plan-mode"===e\.id)/g);
       text = replaceOnce(text, end, end.slice(0, -root.length) + '(0,r.jsx)(CodexReviewLayout,' +
         '{threadId:"main"===' + mode + '.value.placement?' + id + ':null,children:' + root + '})');
-      return replaceOnce(text, 'function eG(e)', reviewContext('d') + webviewMessages('review') +
+      return replaceOnce(text, component, reviewContext('d') + webviewMessages('review') +
         'Object.assign(ideMessages,' + localizedMessages('diff') + ');\n' +
-        snippet('review-summary.js') + '\nfunction eG(e)');
+        snippet('review-summary.js') + '\n' + component);
     }
   },
   {
@@ -252,14 +267,17 @@ const recipes = [
   },
   {
     hint:'552380', previous:'264708',
-    find:'uU9h(e,t,i){i.d(t,{m:()=>C})',
+    find:'"data-tooltip-keyboard-navigation":',
     marker:'codex-ide-history-toolbar-tooltips',
-    requires:['triggerRef:h,contentRef:d', 'B?.triggerRef.current'],
+    // Exclude standalone tooltip scripts embedded in preview assets.
+    requires:['("Kkz8")', 'triggerRef:', 'contentRef:', '?.triggerRef.current'],
     edit(text) {
       // Tooltip content is portaled outside the toolbar, including New chat and Settings.
-      const content = '"data-tooltip-keyboard-navigation":B?.interactive||void 0,';
+      const [content, context] = capture(text, /"data-tooltip-keyboard-navigation":([\w$]+)\?\.interactive\|\|void 0,/g);
+      unique(text, context + '?.triggerRef.current');
       return replaceOnce(text, content, content +
-        '/* codex-ide-history-toolbar-tooltips */"data-ide-toolbar-tooltip":B?.triggerRef.current?.closest?.("[data-ide-toolbar]")?"":void 0,');
+        '/* codex-ide-history-toolbar-tooltips */"data-ide-toolbar-tooltip":' + context +
+        '?.triggerRef.current?.closest?.("[data-ide-toolbar]")?"":void 0,');
     }
   },
   {
@@ -317,28 +335,30 @@ const recipes = [
   },
   {
     hint: '613960',
-    find: 'memoryCitationEntries:S,renderUsedSkillsDetails:A,forkDisabled:',
+    find: 'renderUsedSkillsDetails:',
     marker: 'data-codex-turn-fork',
     requires: [
-      'forkDisabled:M,forkLabel:N,isForking:P,onFork:', 'n("ygO2")', 'n("OHeG")', 'n("bf6R")', 'l=n("i2sC")',
-      'id:"codex.unifiedDiff.filesChanged"', 'id:"codex.unifiedDiff.editedFiles"', 'inProgressDiffSummary:l'
+      'forkDisabled:', 'n("ygO2")', 'n("OHeG")', 'n("bf6R")', 'l=n("i2sC")',
+      'id:"codex.unifiedDiff.filesChanged"', 'id:"codex.unifiedDiff.editedFiles"', 'inProgressDiffSummary:'
     ],
     edit(text) {
       // Both the progress row and the completed file card use the same turn renderer.
-      text = replaceOnce(text, 'tsP6(e,t,n){n.d(t,{a:()=>ed});',
-        'tsP6(e,t,n){n.d(t,{a:()=>codexHiddenTurnDiff});function codexHiddenTurnDiff(){return null}');
-      const [actions, name] = capture(text, /function (\w+)\(e\)\{let t,n,s,l,r,o,d,c,u,m,p,f,h,g,v,x,y,j=/g);
+      const [, diff] = capture(text, /function ([\w$]+)\(e\)\{let [\w$,]+=\(0,[\w$]+\.c\)\(\d+\),\{inProgressDiffSummary:/g);
+      text = replaceOnce(text, '(e,t,n){n.d(t,{a:()=>' + diff + '});',
+        '(e,t,n){n.d(t,{a:()=>codexHiddenTurnDiff});function codexHiddenTurnDiff(){return null}');
+      const [actions, name] = capture(text, /function ([\w$]+)\(e\)\{let [\w$,]+=\(0,[\w$]+\.c\)\(\d+\),\{[^{}]{0,250},forkDisabled:[\w$]+,forkLabel:[\w$]+,isForking:[\w$]+,onFork:/g);
       return replaceOnce(text, actions, replaceOnce(snippet('fork.js'), 'CODEX_TURN_ACTIONS', name) +
         actions.replace('function ' + name, 'function localOriginalTurnActions'));
     }
   },
   {
     hint: '290654', previous:'781686',
-    find: 'sentAtMs:p,nowMs:',
+    find: 'sentAtMs:',
     marker: 'data-chat-relative-time',
-    requires: ['s=n("Kkz8")', 'n("on57")', 'weekdayFormat:'],
+    // Automation history also contains SentTime. Only patch chat messages.
+    requires: ['id:"codex.userMessage.', 's=n("Kkz8")', 'n("on57")', 'nowMs:', 'weekdayFormat:', '?.SentTime'],
     edit(text) {
-      const [component, name] = capture(text, /function (\w+)\(e\)\{let t,n,\1,u=\(0,i\.c\)\(\d+\),\{className:\w+,sentAtMs:p,nowMs:/g);
+      const [component, name] = capture(text, /function ([\w$]+)\(e\)\{let [\w$,]+=\(0,[\w$]+\.c\)\(\d+\),\{className:[\w$]+,sentAtMs:[\w$]+,nowMs:[\w$]+,weekdayFormat:/g);
       return replaceOnce(text, component, replaceOnce(snippet('relative-time.js'), 'CODEX_SENT_TIME', name) +
         component.replace('function ' + name, 'function originalSentTime'));
     }
@@ -355,8 +375,7 @@ const recipes = [
       text = replaceOnce(text, lazy, 'Z=function CodexHomeHeader(props){\n' +
         '    const [Header]=n("PsLZ").useState(()=>n.m?.' + header + '?n("' + header + '").Header:LazyHeader);\n' +
         '    return (0,r.jsx)(Header,props);\n},LazyHeader=' + lazy.slice(2));
-      const chunk = /^(\d+)\./.exec(path.basename(deleteFile))?.[1];
-      if (!chunk) throw Error('Cannot locate the Codex delete action.');
+      const chunk = chunkId(deleteFile);
       const [, moduleId] = capture(fs.readFileSync(deleteFile, 'utf8'),
         /(\w+)\(e,t,a\)\{a\.d\(t,\{ConfirmThreadDeletion:/g);
       const [row] = capture(text, /function \w+\(e\)\{let [\w,]+x=\(0,a\.c\)\(39\),\{onArchive:/g);
@@ -427,7 +446,8 @@ function locateAssets(dir) {
       const bytes = fs.readFileSync(file);
       for (const recipe of wanted) {
         if (!(recipe.marker && bytes.includes(recipe.marker)) &&
-            (!bytes.includes(recipe.find) || recipe.requires?.some(token => !bytes.includes(token)))) continue;
+            (!bytes.includes(recipe.find) || recipe.requires?.some(token => !bytes.includes(token)) ||
+              (recipe.matches && !recipe.matches(bytes)))) continue;
         if (found.has(recipe)) throw Error('Ambiguous Codex module: ' + recipe.hint);
         found.set(recipe, file);
       }

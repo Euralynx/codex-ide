@@ -100,8 +100,8 @@ const HistoryMenuContext = historyReact.createContext(null);
 let historyOverflow;
 function loadHistoryOverflow() {
   return historyOverflow ??= (async () => {
-    if (!n.m?.ZbbI) await n.e(HISTORY_MENU_CHUNK);
-    return n('ZbbI').K;
+    if (!n.m?.HISTORY_MENU_MODULE) await n.e(HISTORY_MENU_CHUNK);
+    return n('HISTORY_MENU_MODULE').K;
   })().catch(error => {
     console.error('Codex IDE history menu', error);
     historyOverflow = undefined;
@@ -225,6 +225,6 @@ function CodexHistory() {
     open && n('vuOj').createPortal(el(R.Fragment, null,
       !docked && el('div', {'data-ide-history-shade':'', 'aria-hidden':true}),
       el('aside', {ref:panel, id:'ide-history', 'data-ide-history':layout, 'aria-label':label},
-        el(ed, {localConversations:data ?? [], onClose:keepHistoryOpen, autoFocusSearch:false}))
+        el(HISTORY_LIST, {localConversations:data ?? [], onClose:keepHistoryOpen, autoFocusSearch:false}))
     ), document.body));
 }
